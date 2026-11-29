@@ -1,0 +1,12 @@
+[package]
+name = "nes_emulator"
+version = "0.1.0"
+edition = "2021"
+description = "A Nintendo Entertainment System (NES) emulator written in Rust"
+
+[dependencies]
+sdl2 = "0.37"
+
+[profile.release]
+opt-level = 3
+lto = true
