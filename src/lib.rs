@@ -1,9 +1,14 @@
 pub mod apu;
+pub mod asm6502;
 pub mod bus;
 pub mod cartridge;
 pub mod cpu;
 pub mod demo_rom;
+pub mod font8x8;
 pub mod joypad;
+pub mod machine;
 pub mod mapper;
 pub mod nes;
+pub mod os_rom;
+pub mod peripherals;
 pub mod ppu;

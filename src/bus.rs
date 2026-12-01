@@ -2,6 +2,7 @@ use crate::apu::Apu;
 use crate::cartridge::Cartridge;
 use crate::cpu::CpuBus;
 use crate::joypad::Joypad;
+use crate::peripherals::Peripherals;
 use crate::ppu::Ppu;
 
 pub struct Bus {
@@ -11,6 +12,7 @@ pub struct Bus {
     pub cart: Cartridge,
     pub joypad1: Joypad,
     pub joypad2: Joypad,
+    pub peripherals: Peripherals,
     pub dma_stall_cycles: u16,
 }
 
@@ -23,6 +25,7 @@ impl Bus {
             cart,
             joypad1: Joypad::new(),
             joypad2: Joypad::new(),
+            peripherals: Peripherals::new(),
             dma_stall_cycles: 0,
         }
     }
@@ -64,6 +67,7 @@ impl CpuBus for Bus {
             0x4015 => self.apu.cpu_read(addr),
             0x4016 => self.joypad1.read(),
             0x4017 => self.joypad2.read(),
+            0x5000..=0x502F => self.peripherals.cpu_read(addr),
             0x4020..=0xFFFF => self.cart.cpu_read(addr),
             _ => 0,
         }
@@ -79,6 +83,7 @@ impl CpuBus for Bus {
                 self.joypad1.write(data);
                 self.joypad2.write(data);
             }
+            0x5000..=0x502F => self.peripherals.cpu_write(addr, data),
             0x4020..=0xFFFF => self.cart.cpu_write(addr, data),
             _ => {}
         }
