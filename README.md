@@ -1,6 +1,6 @@
 # NES Emulator in Rust
 
-一个用纯 Rust + SDL2 编写的完整任天堂红白机（NES / FC）模拟器，内置可玩的 6502 演示 ROM，也支持加载标准 `.nes`（iNES 1.0）游戏卡带文件。
+一个用纯 Rust + SDL2 编写的完整任天堂红白机（NES / FC）模拟器，内置可玩的 6502 演示 ROM，也支持加载标准 `.nes`（iNES 1.0）游戏卡带文件。目前新增了NES-OS，随便瞎搞一下。
 
 本意是简单测试gemini 4 neon编写代码的能力。代码全部由gemini生成。后续也会看看源码再深入学习一下编写rust项目的方法。
 
