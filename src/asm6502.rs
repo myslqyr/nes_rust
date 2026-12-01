@@ -168,9 +168,11 @@ impl Asm6502 {
     pub fn plp(&mut self) { self.byte(0x28); }
 
     pub fn and_imm(&mut self, v: u8) { self.bytes(&[0x29, v]); }
+    pub fn and_zp(&mut self, z: u8) { self.bytes(&[0x25, z]); }
     pub fn ora_imm(&mut self, v: u8) { self.bytes(&[0x09, v]); }
     pub fn ora_zp(&mut self, z: u8) { self.bytes(&[0x05, z]); }
     pub fn eor_imm(&mut self, v: u8) { self.bytes(&[0x49, v]); }
+    pub fn eor_zp(&mut self, z: u8) { self.bytes(&[0x45, z]); }
     pub fn bit_abs(&mut self, a: u16) { self.emit_abs(0x2C, a); }
 
     pub fn adc_imm(&mut self, v: u8) { self.bytes(&[0x69, v]); }

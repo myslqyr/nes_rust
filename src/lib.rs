@@ -2,6 +2,7 @@ pub mod apu;
 pub mod asm6502;
 pub mod bus;
 pub mod cartridge;
+pub mod compiler;
 pub mod cpu;
 pub mod demo_rom;
 pub mod font8x8;
