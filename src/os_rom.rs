@@ -661,12 +661,10 @@ pub fn build_os_rom() -> Cartridge {
     emit_print_str(&mut a, "str_not_found");
     a.jmp("shell_prompt");
 
-    // --- Command: fg <1..4> ---
+    // --- Command: fg <1..255> ---
     a.label("do_fg");
     a.ldx_zp(ZP_ARG_OFF);
-    a.lda_abx(CMD_BUF);
-    a.sec();
-    a.sbc_imm(b'0');
+    a.jsr("parse_dec_u8");
     a.sta_abs(SLOT_TARGET);
     a.lda_imm(2); // RESUME_SLOT
     a.sta_abs(SLOT_CMD);
@@ -903,9 +901,7 @@ pub fn build_os_rom() -> Cartridge {
 
     a.label("kill_game_slot");
     a.inx();
-    a.lda_abx(CMD_BUF);
-    a.sec();
-    a.sbc_imm(b'0');
+    a.jsr("parse_dec_u8");
     a.sta_abs(SLOT_TARGET);
     a.lda_imm(3); // KILL_SLOT
     a.sta_abs(SLOT_CMD);
@@ -976,6 +972,35 @@ pub fn build_os_rom() -> Cartridge {
     a.jsr("putc");
     a.jmp("pds_loop");
     a.label("pds_done");
+    a.rts();
+
+    // parse_dec_u8: parses unsigned decimal number (0..255) at CMD_BUF[X..], returns in A
+    a.label("parse_dec_u8");
+    a.lda_imm(0);
+    a.sta_zp(ZP_TMP0);
+    a.label("pdec_loop");
+    a.lda_abx(CMD_BUF);
+    a.cmp_imm(b'0');
+    a.bcc("pdec_done");
+    a.cmp_imm(b'9' + 1);
+    a.bcs("pdec_done");
+    a.sec();
+    a.sbc_imm(b'0');
+    a.sta_zp(ZP_TMP1); // digit
+    a.lda_zp(ZP_TMP0);
+    a.asl_a(); // *2
+    a.sta_zp(ZP_TMP2);
+    a.asl_a(); // *4
+    a.asl_a(); // *8
+    a.clc();
+    a.adc_zp(ZP_TMP2); // *10
+    a.clc();
+    a.adc_zp(ZP_TMP1); // + digit
+    a.sta_zp(ZP_TMP0);
+    a.inx();
+    a.jmp("pdec_loop");
+    a.label("pdec_done");
+    a.lda_zp(ZP_TMP0);
     a.rts();
 
     // parse_hex_byte: parses 2 ASCII hex chars at CMD_BUF[X..X+2], returns byte in A, advances X by 2
@@ -1204,10 +1229,10 @@ pub fn build_os_rom() -> Cartridge {
     a.ascii_z(
         "ls          list rom/disk\n\
          run <rom>   start .nes (F12=OS)\n\
-         fg <1-4>    resume game slot\n\
+         fg <n>      resume game slot\n\
          ps          list procs & games\n\
          spawn <c|b> start counter/beep\n\
-         kill <id>   stop pid or s1-s4\n\
+         kill <id>   stop pid or s<n>\n\
          cat <f>     read file\n\
          write <f t> save to disk/\n\
          mem <xxxx>  dump 8 bytes\n\

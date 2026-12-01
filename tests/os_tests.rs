@@ -137,8 +137,32 @@ fn test_nes_os_multitasking_shell_and_game_slots() {
         assert!(machine.suspend_to_os());
         type_and_step(&mut machine, "kill s1", 15);
         assert!(
-            machine.game_slots[0].is_none(),
+            machine.game_slots.is_empty(),
             "Expected `kill s1` to free Slot 1"
+        );
+
+        // 7. Dynamic unlimited slots test: launch 10 simultaneous games, verify `fg 10` and `kill s10`
+        for expected_slot in 1..=10 {
+            let slot = machine
+                .launch_rom_path("rom/mario.nes")
+                .expect("Should launch >4 simultaneous game slots");
+            assert_eq!(slot, expected_slot);
+            assert!(machine.suspend_to_os());
+        }
+        assert_eq!(machine.game_slots.len(), 10);
+
+        type_and_step(&mut machine, "fg 10", 5);
+        assert_eq!(
+            machine.active_slot, 10,
+            "Expected multi-digit `fg 10` to resume Slot 10"
+        );
+        assert!(machine.suspend_to_os());
+
+        type_and_step(&mut machine, "kill s10", 15);
+        assert_eq!(
+            machine.game_slots.len(),
+            9,
+            "Expected multi-digit `kill s10` to free and trim Slot 10"
         );
     }
 

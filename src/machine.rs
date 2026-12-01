@@ -3,8 +3,6 @@ use crate::nes::Nes;
 use crate::peripherals::SlotRequest;
 use std::path::{Path, PathBuf};
 
-pub const MAX_GAME_SLOTS: usize = 4;
-
 pub struct GameSlot {
     pub name: String,
     pub nes: Nes,
@@ -12,12 +10,12 @@ pub struct GameSlot {
 
 /// Multi-slot Retro-NES Computer motherboard.
 /// - Slot 0: Resident 6502 NES-OS with Keyboard, VirtualDisk, and SlotController MMIO.
-/// - Slots 1..=4: Isolated hardware NES instances running `.nes` games (can be launched,
-///   suspended via F12, resumed via `fg`, or killed via `kill`).
+/// - Slots 1..=N: Dynamically allocated hardware NES instances running `.nes` games
+///   (can be launched, suspended via F12, resumed via `fg <n>`, or killed via `kill s<n>`).
 pub struct Machine {
     pub os: Nes,
-    pub game_slots: [Option<GameSlot>; MAX_GAME_SLOTS],
-    /// 0 = OS active, 1..=MAX_GAME_SLOTS = game slot active
+    pub game_slots: Vec<Option<GameSlot>>,
+    /// 0 = OS active, 1..=N = game slot active
     pub active_slot: usize,
 }
 
@@ -25,7 +23,7 @@ impl Machine {
     pub fn new(os_cart: Cartridge) -> Self {
         let mut m = Self {
             os: Nes::new(os_cart),
-            game_slots: Default::default(),
+            game_slots: Vec::new(),
             active_slot: 0,
         };
         m.refresh_slot_info();
@@ -41,17 +39,36 @@ impl Machine {
         self.active_slot == 0
     }
 
+    fn get_slot(&self, slot_num: usize) -> Option<&GameSlot> {
+        if slot_num == 0 {
+            return None;
+        }
+        self.game_slots.get(slot_num - 1).and_then(|s| s.as_ref())
+    }
+
+    fn get_slot_mut(&mut self, slot_num: usize) -> Option<&mut GameSlot> {
+        if slot_num == 0 {
+            return None;
+        }
+        self.game_slots
+            .get_mut(slot_num - 1)
+            .and_then(|s| s.as_mut())
+    }
+
     pub fn active_title(&self) -> String {
         if self.active_slot == 0 {
             "NES-OS v0.1 (Retro Computer)".to_string()
-        } else if let Some(ref slot) = self.game_slots[self.active_slot - 1] {
-            format!("Slot {} — {} (F12: Return to OS)", self.active_slot, slot.name)
+        } else if let Some(slot) = self.get_slot(self.active_slot) {
+            format!(
+                "Slot {} — {} (F12: Return to OS)",
+                self.active_slot, slot.name
+            )
         } else {
             "NES-OS v0.1".to_string()
         }
     }
 
-    /// Launch a `.nes` file directly from a path into the first free slot and switch focus to it.
+    /// Launch a `.nes` file into the first free slot (or allocate a new slot) and switch focus to it.
     pub fn launch_rom_path<P: AsRef<Path>>(&mut self, path: P) -> Result<usize, String> {
         let path_ref = path.as_ref();
         let cart = Cartridge::from_file(path_ref)?;
@@ -60,17 +77,24 @@ impl Machine {
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| path_ref.to_string_lossy().to_string());
 
-        let free_idx = self
-            .game_slots
-            .iter()
-            .position(|s| s.is_none())
-            .ok_or_else(|| "All 4 game slots are full".to_string())?;
-
-        self.game_slots[free_idx] = Some(GameSlot {
+        let new_slot = GameSlot {
             name: display_name,
             nes: Nes::new(cart),
-        });
-        let slot_num = free_idx + 1;
+        };
+
+        let slot_idx = if let Some(free_idx) = self.game_slots.iter().position(|s| s.is_none()) {
+            self.game_slots[free_idx] = Some(new_slot);
+            free_idx
+        } else {
+            // Keep slot numbers within u8 range (1..=255) for 8-bit MMIO addressing
+            if self.game_slots.len() >= 255 {
+                return Err("Maximum of 255 concurrent game slots reached".to_string());
+            }
+            self.game_slots.push(Some(new_slot));
+            self.game_slots.len() - 1
+        };
+
+        let slot_num = slot_idx + 1;
         self.active_slot = slot_num;
         self.refresh_slot_info();
         Ok(slot_num)
@@ -90,15 +114,13 @@ impl Machine {
     pub fn reset_active(&mut self) {
         if self.active_slot == 0 {
             self.os.reset();
-        } else if let Some(ref mut slot) = self.game_slots[self.active_slot - 1] {
+        } else if let Some(slot) = self.get_slot_mut(self.active_slot) {
             slot.nes.reset();
         }
     }
 
     pub fn active_nes(&self) -> &Nes {
-        if self.active_slot == 0 {
-            &self.os
-        } else if let Some(ref slot) = self.game_slots[self.active_slot - 1] {
+        if let Some(slot) = self.get_slot(self.active_slot) {
             &slot.nes
         } else {
             &self.os
@@ -106,10 +128,15 @@ impl Machine {
     }
 
     pub fn active_nes_mut(&mut self) -> &mut Nes {
-        if self.active_slot == 0 {
-            &mut self.os
-        } else if self.game_slots[self.active_slot - 1].is_some() {
-            &mut self.game_slots[self.active_slot - 1].as_mut().unwrap().nes
+        let slot_num = self.active_slot;
+        if slot_num >= 1
+            && self
+                .game_slots
+                .get(slot_num - 1)
+                .and_then(|s| s.as_ref())
+                .is_some()
+        {
+            &mut self.game_slots[slot_num - 1].as_mut().unwrap().nes
         } else {
             &mut self.os
         }
@@ -135,7 +162,7 @@ impl Machine {
                 };
                 // Keep each line <= 31 chars for 32-column NES terminal
                 let short_name: String = gs.name.chars().take(16).collect();
-                out.push_str(&format!("S{}  {:<16} {}\n", i + 1, short_name, state));
+                out.push_str(&format!("S{:<3} {:<16} {}\n", i + 1, short_name, state));
             }
         }
         if out.is_empty() {
@@ -162,10 +189,7 @@ impl Machine {
                 }
             }
             SlotRequest::ResumeSlot(slot_num) => {
-                if slot_num >= 1
-                    && slot_num <= MAX_GAME_SLOTS
-                    && self.game_slots[slot_num - 1].is_some()
-                {
+                if self.get_slot(slot_num).is_some() {
                     self.active_slot = slot_num;
                     self.os.bus.peripherals.slot_ctl.last_result = 0;
                     self.refresh_slot_info();
@@ -175,10 +199,13 @@ impl Machine {
             }
             SlotRequest::KillSlot(slot_num) => {
                 if slot_num >= 1
-                    && slot_num <= MAX_GAME_SLOTS
+                    && slot_num <= self.game_slots.len()
                     && self.game_slots[slot_num - 1].is_some()
                 {
                     self.game_slots[slot_num - 1] = None;
+                    while matches!(self.game_slots.last(), Some(None)) {
+                        self.game_slots.pop();
+                    }
                     if self.active_slot == slot_num {
                         self.active_slot = 0;
                     }
@@ -201,12 +228,11 @@ impl Machine {
                 if let Some(req) = self.os.bus.peripherals.slot_ctl.pending_request.take() {
                     self.handle_slot_request(req);
                     if self.active_slot != 0 {
-                        // Switched immediately to a game slot; finish turn cleanly
                         break;
                     }
                 }
             }
-        } else if let Some(ref mut slot) = self.game_slots[self.active_slot - 1] {
+        } else if let Some(slot) = self.get_slot_mut(self.active_slot) {
             slot.nes.step_frame();
         } else {
             self.active_slot = 0;
