@@ -118,6 +118,17 @@ rt_clr_nt_x:
     INY
     CPY #$04
     BNE rt_clr_nt_y
+    BIT $2002
+    LDA #$23
+    STA $2006
+    LDA #$C0
+    STA $2006
+    LDX #$40
+    LDA #$00
+rt_clr_attr:
+    STA $2007
+    DEX
+    BNE rt_clr_attr
     JSR rt_clear_screen
     BIT $2002
     LDA #$00
@@ -167,7 +178,7 @@ rt_nmi_col:
     BNE rt_nmi_col
     INC $06
     LDA $06
-    CMP #$04
+    CMP #$02
     BCS rt_nmi_flush_done
 rt_nmi_next:
     INX
@@ -235,11 +246,11 @@ rt_set_tile:
     STA $0F
     LDA rt_row_ram_hi,X
     STA $10
-    LDA #$01
-    STA $0300,X
     LDY $08
     LDA $0A
     STA ($0F),Y
+    LDA #$01
+    STA $0300,X
     RTS
 rt_get_tile:
     LDX $09
@@ -256,8 +267,6 @@ rt_print:
     STA $0F
     LDA rt_row_ram_hi,X
     STA $10
-    LDA #$01
-    STA $0300,X
     LDY #$00
 rt_pr_lp:
     LDA ($0D),Y
@@ -275,6 +284,9 @@ rt_pr_lp:
     INY
     JMP rt_pr_lp
 rt_pr_done:
+    LDX $09
+    LDA #$01
+    STA $0300,X
     RTS
 rt_print_u8:
     LDA $0A
@@ -1345,4 +1357,4 @@ _str_126:
 
 ; Interrupt Vectors
 .org $FFFA
-    .dw $C11D, $C000, $C19A ; NMI, RESET, IRQ
+    .dw $C134, $C000, $C1B1 ; NMI, RESET, IRQ

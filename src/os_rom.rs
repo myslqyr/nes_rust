@@ -149,6 +149,19 @@ pub fn build_os_rom() -> Cartridge {
     a.cpy_imm(0x04);
     a.bne("clr_nt_outer");
 
+    // Clear Attribute Table 0 ($23C0..$23FF) to 0x00 so all tiles use BG0
+    a.bit_abs(0x2002);
+    a.lda_imm(0x23);
+    a.sta_abs(0x2006);
+    a.lda_imm(0xC0);
+    a.sta_abs(0x2006);
+    a.ldx_imm(64);
+    a.lda_imm(0x00);
+    a.label("clr_attr_loop");
+    a.sta_abs(0x2007);
+    a.dex();
+    a.bne("clr_attr_loop");
+
     // Clear Screen Mirror ($6400..$67BF) to spaces and mark all rows clean initially
     a.jsr("clear_screen_buf");
 
@@ -219,7 +232,8 @@ pub fn build_os_rom() -> Cartridge {
     a.sta_zp(ZP_UP_MINS);
     a.label("nmi_clock_done");
 
-    // Flush up to 3 dirty rows from SCREEN_MIRROR to PPU Nametable $2000
+    // Flush up to 2 dirty rows from SCREEN_MIRROR to PPU Nametable $2000
+    // (safely within 2273-cycle NTSC VBlank budget including OAM DMA)
     a.lda_imm(0);
     a.sta_zp(ZP_NMI_FLUSHED);
     a.ldx_imm(0);
@@ -255,7 +269,7 @@ pub fn build_os_rom() -> Cartridge {
 
     a.inc_zp(ZP_NMI_FLUSHED);
     a.lda_zp(ZP_NMI_FLUSHED);
-    a.cmp_imm(3);
+    a.cmp_imm(2);
     a.bcs("nmi_flush_done");
 
     a.label("nmi_row_next");

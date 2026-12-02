@@ -416,6 +416,19 @@ impl Codegen {
         self.e.cpy_imm(4);
         self.e.bne("rt_clr_nt_y");
 
+        // Clear Attribute Table 0 ($23C0..$23FF) to 0x00 so all tiles use BG0
+        self.e.bit_abs(0x2002);
+        self.e.lda_imm(0x23);
+        self.e.sta_abs(0x2006);
+        self.e.lda_imm(0xC0);
+        self.e.sta_abs(0x2006);
+        self.e.ldx_imm(64);
+        self.e.lda_imm(0x00);
+        self.e.label("rt_clr_attr");
+        self.e.sta_abs(0x2007);
+        self.e.dex();
+        self.e.bne("rt_clr_attr");
+
         // Clear Screen Mirror & dirty flags
         self.e.jsr("rt_clear_screen");
 
@@ -454,7 +467,8 @@ impl Codegen {
         self.e.lda_imm(1);
         self.e.sta_zp(ZP_VBLANK);
 
-        // Flush up to 4 dirty rows from SCREEN_MIRROR ($6400) to PPU $2000
+        // Flush up to 2 dirty rows from SCREEN_MIRROR ($6400) to PPU $2000
+        // (2 * 512 cycles + 513 OAM DMA = ~1650 cycles, safely within 2273-cycle NTSC VBlank)
         self.e.lda_imm(0);
         self.e.sta_zp(ZP_NMI_FLUSHED);
         self.e.ldx_imm(0);
@@ -485,7 +499,7 @@ impl Codegen {
 
         self.e.inc_zp(ZP_NMI_FLUSHED);
         self.e.lda_zp(ZP_NMI_FLUSHED);
-        self.e.cmp_imm(4);
+        self.e.cmp_imm(2);
         self.e.bcs("rt_nmi_flush_done");
 
         self.e.label("rt_nmi_next");
@@ -562,17 +576,18 @@ impl Codegen {
         self.e.rts();
 
         // rt_set_tile(ARG0=x, ARG1=y, ARG2=tile)
+        // Write tile to SCREEN_MIRROR BEFORE marking row dirty to avoid NMI race!
         self.e.label("rt_set_tile");
         self.e.ldx_zp(ZP_ARG1);
         self.e.lda_abx_lbl("rt_row_ram_lo");
         self.e.sta_zp(ZP_SCR_LO);
         self.e.lda_abx_lbl("rt_row_ram_hi");
         self.e.sta_zp(ZP_SCR_HI);
-        self.e.lda_imm(1);
-        self.e.sta_abx(DIRTY_ROWS);
         self.e.ldy_zp(ZP_ARG0);
         self.e.lda_zp(ZP_ARG2);
         self.e.sta_izy(ZP_SCR_LO);
+        self.e.lda_imm(1);
+        self.e.sta_abx(DIRTY_ROWS);
         self.e.rts();
 
         // rt_get_tile(ARG0=x, ARG1=y) -> A
@@ -587,14 +602,13 @@ impl Codegen {
         self.e.rts();
 
         // rt_print(ARG0=x, ARG1=y, PTR_LO/HI=str)
+        // Mark row dirty AFTER writing all characters to avoid NMI race!
         self.e.label("rt_print");
         self.e.ldx_zp(ZP_ARG1);
         self.e.lda_abx_lbl("rt_row_ram_lo");
         self.e.sta_zp(ZP_SCR_LO);
         self.e.lda_abx_lbl("rt_row_ram_hi");
         self.e.sta_zp(ZP_SCR_HI);
-        self.e.lda_imm(1);
-        self.e.sta_abx(DIRTY_ROWS);
         self.e.ldy_imm(0);
         self.e.label("rt_pr_lp");
         self.e.lda_izy(ZP_PTR_LO);
@@ -612,6 +626,9 @@ impl Codegen {
         self.e.iny();
         self.e.jmp("rt_pr_lp");
         self.e.label("rt_pr_done");
+        self.e.ldx_zp(ZP_ARG1);
+        self.e.lda_imm(1);
+        self.e.sta_abx(DIRTY_ROWS);
         self.e.rts();
 
         // rt_print_u8(ARG0=x, ARG1=y, ARG2=val) -> prints 2-digit decimal (00..99)
