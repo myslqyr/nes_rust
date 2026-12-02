@@ -49,14 +49,13 @@
 - 针对二元运算 `lhs op rhs`：先求值 `lhs` 并 `PHA` 压入硬件栈，再求值 `rhs` 存入临时零页 `$07`，随后 `PLA` 弹出 `lhs` 回到 `A` 执行运算。这种栈式求值能正确处理任意深度的括号嵌套与数组索引表达式（如 `snake_x[(head + 1) & 63]`）。
 - 逻辑运算符 `&&` 与 `||` 采用**短路求值**，且所有条件判断约定“非 0 为真，0 为假”。
 
-### 4. 内置 NES CRT0 运行时与图形打包
+### 4. 内置 NES CRT0 运行时与 `--os` 微内核模式
 - **CHR ROM 自动合成**：默认载入 8×8 ASCII 字库（`0x20..0x7E`）与光标块（`0x7F`），再将源码中声明的所有 `tile` 编码为 NES 硬件要求的 **16 字节 2-bitplane 格式**（前 8 字节 Plane 0 + 后 8 字节 Plane 1）覆盖写入对应瓦片编号。
-- **VBlank NMI 自动管理**：每帧自动完成以下工作：
-  1. 递增帧计数器并置位 `VBLANK` 标志（唤醒 `wait_vblank()`）；
-  2. 扫描 `$0300-$031D`，每帧最多安全刷新 4 个脏行（128 字节）到 PPU `$2000`；
-  3. 重置卷轴 `(0, 0)` 并执行 `$4014` OAM DMA；
-  4. 轮询 `$4016` 手柄 1 的全部 8 个按键存入零页供 `pad()` 读取。
-- 若用户 `main()` 函数返回（`return;`），CRT0 会自动重新调用 `main()`，方便实现“Game Over 后重开”。
+- **PPU 属性表安全初始化**：启动时将 `$23C0..$23FF`（64 字节属性表）显式清零为 `0x00`，确保全屏默认使用 `BG0`。
+- **VBlank NMI 安全刷屏**：每帧最多刷新 **2 个脏行**（`2 × 512 + 513 OAM DMA ≈ 1650` 周期，稳稳落在 2273 周期的 NTSC VBlank 窗口内），且 `set_tile`/`print` 均先写显存镜像再置位脏标记，彻底避免 VBlank 溢出与 NMI 竞态。
+- **双编译模式**：
+  - **游戏模式（默认）**：自动链接游戏 CRT0（每帧轮询 `$4016` 手柄、`wait_vblank()` 锁定 60 FPS、`main()` 返回后自动重开）。
+  - **OS 微内核模式（`--os` / `compile_os_source`）**：链接 60Hz VBlank NMI 抢占式多任务调度桩（4 × 64B 硬件栈切片、上下文切换自动保存/恢复 `$0C..=$15` 编译器暂存零页、闪烁光标 Sprite 0），用来编译 `os/nes_os.nl`。
 
 ---
 
@@ -97,11 +96,13 @@ palette BG0 = [0x0F, 0x2A, 0x1A, 0x16];
 palette SP0 = [0x0F, 0x28, 0x16, 0x30];
 ```
 
-#### (3) 常量与全局变量（`const` / `let`）
+#### (3) 常量、全局变量与固定地址绑定（`const` / `let` / `at`）
 ```rust
 const MAX_LEN: u8 = 64;
 let high_score: u8 = 0;
-let snake_x: [u8; 64]; // 全局数组，最大 256 字节
+let snake_x: [u8; 64];         // 自动分配全局数组（最大 256 字节）
+let cur_x: u8 at 0x06;         // 绑定到固定零页地址（系统/OS 开发用）
+let pcb: [u8; 64] at 0x6000;   // 绑定到固定 RAM/PRG-RAM 地址
 ```
 
 #### (4) 函数定义（`fn`）
@@ -149,6 +150,11 @@ fn add(a: u8, b: u8) {
 | `sprite(id, x, y, tile, attr)` | 设置 `id` 号（0..63）硬件精灵的屏幕坐标 `(x, y)`、瓦片与属性 |
 | `beep(pitch, len)` | 通过 APU Pulse 1 播放提示音（`pitch` 越小音调越高，`len` 为长度索引） |
 | `rand()` | 返回 8 位伪随机数（Galois LFSR + 帧计数扰动） |
+| `scroll_screen()` | 快速将屏幕第 2~29 行向上滚动 1 行并清空第 29 行 |
+| `peek(hi, lo)` / `poke(hi, lo, val)` | 直接读写任意 16 位地址 `(hi << 8) \| lo`（用于 MMIO 外设与内存监视） |
+| `puts("...")` | （OS 模式）逐字节流式调用用户定义的 `fn putc(ch: u8)` 打印字符串 |
+| `cmd_eq("...")` / `cmd_prefix("...")` | （OS 模式）将 `$0340` 处的命令缓冲与字符串常量做全等或前缀匹配 |
+| `spawn_task(pid, kind)` / `sched_lock(v)` / `reboot()` | （OS 模式）动态创建后台 6502 进程、开关调度锁、软件重启 |
 
 ---
 
@@ -174,8 +180,11 @@ fn add(a: u8, b: u8) {
 ## 四、命令行用法
 
 ```bash
-# 编译 .nl 文件（默认输出到 asm/<name>.asm 和 rom/<name>.nes）
+# 编译 .nl 游戏（默认输出到 asm/<name>.asm 和 rom/<name>.nes）
 cargo run --bin nesc -- examples/snake.nl
+
+# 以 --os 微内核模式编译 NES-OS
+cargo run --bin nesc -- --os os/nes_os.nl --asm asm/nes_os.asm -o os/nes_os.nes
 
 # 自定义输出路径
 cargo run --bin nesc -- examples/snake.nl -o rom/my_snake.nes --asm asm/my_snake.asm
