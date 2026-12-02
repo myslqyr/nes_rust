@@ -36,6 +36,7 @@ pub enum VarType {
 pub struct GlobalVar {
     pub name: String,
     pub ty: VarType,
+    pub addr: Option<u16>,
     pub init: Option<u8>,
 }
 

@@ -1,4 +1,4 @@
-use nes_emulator::compiler::compile_source;
+use nes_emulator::compiler::{compile_with_mode, CompileMode};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 fn print_usage() {
     eprintln!("nesc — NesLang to MOS 6502 / iNES Compiler");
     eprintln!("Usage:");
-    eprintln!("  nesc <input.nl> [-o <out.nes>] [--asm <out.asm>]");
+    eprintln!("  nesc [--os] <input.nl> [-o <out.nes>] [--asm <out.asm>]");
+    eprintln!();
+    eprintln!("Options:");
+    eprintln!("  --os       Compile in NES-OS microkernel mode (60Hz preemptive NMI)");
     eprintln!();
     eprintln!("Defaults:");
     eprintln!("  ROM output : rom/<name>.nes");
@@ -23,6 +26,7 @@ fn main() -> Result<(), String> {
     let mut input_path: Option<PathBuf> = None;
     let mut nes_out: Option<PathBuf> = None;
     let mut asm_out: Option<PathBuf> = None;
+    let mut mode = CompileMode::Game;
 
     let mut i = 1;
     while i < args.len() {
@@ -30,6 +34,9 @@ fn main() -> Result<(), String> {
             "-h" | "--help" => {
                 print_usage();
                 return Ok(());
+            }
+            "--os" => {
+                mode = CompileMode::Os;
             }
             "-o" | "--out" => {
                 i += 1;
@@ -68,7 +75,7 @@ fn main() -> Result<(), String> {
     let src = fs::read_to_string(&input)
         .map_err(|e| format!("Failed to read {:?}: {}", input, e))?;
 
-    let compiled = compile_source(&src)?;
+    let compiled = compile_with_mode(&src, mode)?;
 
     if let Some(parent) = asm_path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -88,7 +95,11 @@ fn main() -> Result<(), String> {
     fs::write(&nes_path, &compiled.nes_bytes)
         .map_err(|e| format!("Failed to write {:?}: {}", nes_path, e))?;
 
-    println!("Compiled {:?} successfully!", input);
+    let mode_str = match mode {
+        CompileMode::Game => "Game",
+        CompileMode::Os => "NES-OS",
+    };
+    println!("Compiled {:?} ({} mode) successfully!", input, mode_str);
     println!("  6502 ASM -> {:?}", asm_path);
     println!(
         "  NES ROM  -> {:?} ({} bytes)",

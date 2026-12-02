@@ -13,6 +13,7 @@ pub enum TokenKind {
     Continue,
     Break,
     U8,
+    At,
 
     // Literals & Identifiers
     Ident(String),
@@ -173,6 +174,7 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 "continue" => TokenKind::Continue,
                 "break" => TokenKind::Break,
                 "u8" => TokenKind::U8,
+                "at" => TokenKind::At,
                 _ => TokenKind::Ident(ident.to_string()),
             };
             tokens.push(Token { kind, line });

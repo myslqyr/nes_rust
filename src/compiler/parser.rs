@@ -193,6 +193,13 @@ impl Parser {
             VarType::U8
         };
 
+        let addr = if self.peek().kind == TokenKind::At {
+            self.advance();
+            Some(self.expect_number()?)
+        } else {
+            None
+        };
+
         let init = if self.peek().kind == TokenKind::Assign {
             self.advance();
             Some(self.expect_number()? as u8)
@@ -200,7 +207,12 @@ impl Parser {
             None
         };
         self.expect(TokenKind::Semi)?;
-        Ok(GlobalVar { name, ty, init })
+        Ok(GlobalVar {
+            name,
+            ty,
+            addr,
+            init,
+        })
     }
 
     fn parse_fn(&mut self) -> Result<FnDef, String> {

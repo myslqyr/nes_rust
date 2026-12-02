@@ -4,30 +4,52 @@ use crate::font8x8::build_ascii_chr_rom;
 use std::collections::HashMap;
 
 // Zero-page runtime registers ($00-$1F)
-const ZP_VBLANK: u8 = 0x00;
-const ZP_PAD: u8 = 0x01;
-const ZP_RNG: u8 = 0x02;
-const ZP_FRAME: u8 = 0x03;
-const ZP_NMI_PTR_LO: u8 = 0x04;
-const ZP_NMI_PTR_HI: u8 = 0x05;
-const ZP_NMI_FLUSHED: u8 = 0x06;
-const ZP_EXPR_RHS: u8 = 0x07;
-const ZP_ARG0: u8 = 0x08;
-const ZP_ARG1: u8 = 0x09;
-const ZP_ARG2: u8 = 0x0A;
-const ZP_ARG3: u8 = 0x0B;
-const ZP_ARG4: u8 = 0x0C;
-const ZP_PTR_LO: u8 = 0x0D;
-const ZP_PTR_HI: u8 = 0x0E;
-const ZP_SCR_LO: u8 = 0x0F;
-const ZP_SCR_HI: u8 = 0x10;
-const ZP_TMP0: u8 = 0x11;
-const ZP_TMP1: u8 = 0x12;
+const ZP_VBLANK: u8 = 0x00;      // Game: VBlank flag | OS: CUR_PID
+const ZP_CUR_PID: u8 = 0x00;
+const ZP_PAD: u8 = 0x01;         // Game: Pad state   | OS: UP_FRAMES
+const ZP_UP_FRAMES: u8 = 0x01;
+const ZP_RNG: u8 = 0x02;         // Game: RNG seed    | OS: UP_SECS
+const ZP_UP_SECS: u8 = 0x02;
+const ZP_FRAME: u8 = 0x03;       // Game: Frame count | OS: UP_MINS
+const ZP_UP_MINS: u8 = 0x03;
+const ZP_NMI_PTR_LO: u8 = 0x04;  // NMI-exclusive
+const ZP_NMI_PTR_HI: u8 = 0x05;  // NMI-exclusive
+const ZP_CUR_X: u8 = 0x06;       // OS cursor X (0..31)
+const ZP_CUR_Y: u8 = 0x07;       // OS cursor Y (1..29)
+const ZP_NMI_FLUSHED: u8 = 0x08; // NMI-exclusive
+const ZP_NMI_CNT: u8 = 0x09;     // OS blink frame counter
+const ZP_NMI_TMP: u8 = 0x0A;     // NMI-exclusive
+const ZP_SCHED_LOCK: u8 = 0x0B;  // OS scheduler lock
+
+// Per-process scratch bytes ($0C..=$15, saved/restored by OS NMI on each process stack!)
+const ZP_SCRATCH_START: u8 = 0x0C;
+const ZP_SCRATCH_END: u8 = 0x15;
+const ZP_EXPR_RHS: u8 = 0x0C;
+const ZP_TMP0: u8 = 0x0D;
+const ZP_TMP1: u8 = 0x0E;
+const ZP_ARG0: u8 = 0x0F;
+const ZP_ARG1: u8 = 0x10;
+const ZP_ARG2: u8 = 0x11;
+const ZP_PTR_LO: u8 = 0x12;
+const ZP_PTR_HI: u8 = 0x13;
+const ZP_SCR_LO: u8 = 0x14;
+const ZP_SCR_HI: u8 = 0x15;
+const ZP_ARG3: u8 = 0x16;
+const ZP_ARG4: u8 = 0x17;
 
 // Memory layout
 const DIRTY_ROWS: u16 = 0x0300; // 30 bytes
+const CMD_BUF_ADDR: u16 = 0x0340; // 32 bytes (OS Shell command buffer)
 const ARRAY_RAM_START: u16 = 0x0400; // 1KB ($0400..$07FF), overflows to $6000..$63FF
+const PCB_BASE: u16 = 0x6000; // OS Mode: 4 PCBs * 16 bytes ($6000..$603F)
+const DEMO_COUNTER: u16 = 0x6100; // OS Mode: 2-byte live counter
 const SCREEN_MIRROR: u16 = 0x6400; // 30 * 32 = 960 bytes ($6400..$67BF)
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompileMode {
+    Game,
+    Os,
+}
 
 /// Dual emitter: emits exact 6502 machine code via `Asm6502` AND human-readable `.asm` text.
 struct Emitter {
@@ -83,10 +105,12 @@ impl Emitter {
     fn tay(&mut self) { self.asm.tay(); self.text.push_str("    TAY\n"); }
     fn txa(&mut self) { self.asm.txa(); self.text.push_str("    TXA\n"); }
     fn tya(&mut self) { self.asm.tya(); self.text.push_str("    TYA\n"); }
+    fn tsx(&mut self) { self.asm.tsx(); self.text.push_str("    TSX\n"); }
     fn txs(&mut self) { self.asm.txs(); self.text.push_str("    TXS\n"); }
     fn pha(&mut self) { self.asm.pha(); self.text.push_str("    PHA\n"); }
     fn pla(&mut self) { self.asm.pla(); self.text.push_str("    PLA\n"); }
 
+    fn and_imm(&mut self, v: u8) { self.asm.and_imm(v); self.text.push_str(&format!("    AND #${:02X}\n", v)); }
     fn and_zp(&mut self, z: u8) { self.asm.and_zp(z); self.text.push_str(&format!("    AND ${:02X}\n", z)); }
     fn ora_zp(&mut self, z: u8) { self.asm.ora_zp(z); self.text.push_str(&format!("    ORA ${:02X}\n", z)); }
     fn eor_imm(&mut self, v: u8) { self.asm.eor_imm(v); self.text.push_str(&format!("    EOR #${:02X}\n", v)); }
@@ -98,15 +122,19 @@ impl Emitter {
     fn sbc_imm(&mut self, v: u8) { self.asm.sbc_imm(v); self.text.push_str(&format!("    SBC #${:02X}\n", v)); }
     fn sbc_zp(&mut self, z: u8) { self.asm.sbc_zp(z); self.text.push_str(&format!("    SBC ${:02X}\n", z)); }
 
+    fn stx_zp(&mut self, z: u8) { self.asm.stx_zp(z); self.text.push_str(&format!("    STX ${:02X}\n", z)); }
     fn cmp_imm(&mut self, v: u8) { self.asm.cmp_imm(v); self.text.push_str(&format!("    CMP #${:02X}\n", v)); }
     fn cmp_zp(&mut self, z: u8) { self.asm.cmp_zp(z); self.text.push_str(&format!("    CMP ${:02X}\n", z)); }
+    fn cmp_abx(&mut self, a: u16) { self.asm.cmp_abx(a); self.text.push_str(&format!("    CMP ${:04X},X\n", a)); }
     fn cpx_imm(&mut self, v: u8) { self.asm.cpx_imm(v); self.text.push_str(&format!("    CPX #${:02X}\n", v)); }
     fn cpy_imm(&mut self, v: u8) { self.asm.cpy_imm(v); self.text.push_str(&format!("    CPY #${:02X}\n", v)); }
 
     fn inc_zp(&mut self, z: u8) { self.asm.inc_zp(z); self.text.push_str(&format!("    INC ${:02X}\n", z)); }
+    fn inc_abx(&mut self, a: u16) { self.asm.inc_abx(a); self.text.push_str(&format!("    INC ${:04X},X\n", a)); }
     fn inx(&mut self) { self.asm.inx(); self.text.push_str("    INX\n"); }
     fn iny(&mut self) { self.asm.iny(); self.text.push_str("    INY\n"); }
     fn dex(&mut self) { self.asm.dex(); self.text.push_str("    DEX\n"); }
+    fn dey(&mut self) { self.asm.dey(); self.text.push_str("    DEY\n"); }
 
     fn asl_a(&mut self) { self.asm.asl_a(); self.text.push_str("    ASL A\n"); }
     fn lsr_a(&mut self) { self.asm.lsr_a(); self.text.push_str("    LSR A\n"); }
@@ -153,6 +181,7 @@ pub struct CompiledOutput {
 }
 
 struct Codegen {
+    mode: CompileMode,
     e: Emitter,
     next_zp: u8,
     next_arr_addr: u16,
@@ -167,8 +196,9 @@ struct Codegen {
 }
 
 impl Codegen {
-    fn new() -> Self {
+    fn new(mode: CompileMode) -> Self {
         Self {
+            mode,
             e: Emitter::new(0xC000),
             next_zp: 0x20,
             next_arr_addr: ARRAY_RAM_START,
@@ -233,14 +263,28 @@ impl Codegen {
         for g in &prog.globals {
             match g.ty {
                 VarType::U8 => {
-                    let zp = self.alloc_zp(&g.name)?;
+                    let zp = if let Some(fixed) = g.addr {
+                        if fixed > 0xFF {
+                            return Err(format!(
+                                "Scalar '{}' fixed address {:#06X} must be in Zero Page ($00..$FF)",
+                                g.name, fixed
+                            ));
+                        }
+                        fixed as u8
+                    } else {
+                        self.alloc_zp(&g.name)?
+                    };
                     self.global_scalars.insert(g.name.clone(), zp);
                     if let Some(v) = g.init {
                         global_inits.push((zp, v));
                     }
                 }
                 VarType::ArrayU8(len) => {
-                    let base = self.alloc_array(&g.name, len)?;
+                    let base = if let Some(fixed) = g.addr {
+                        fixed
+                    } else {
+                        self.alloc_array(&g.name, len)?
+                    };
                     self.global_arrays.insert(g.name.clone(), (base, len));
                 }
             }
@@ -278,7 +322,10 @@ impl Codegen {
         }
 
         // 2. Emit CRT0 RESET + NMI + Runtime Library
-        self.emit_crt0(&palettes, &global_inits);
+        match self.mode {
+            CompileMode::Game => self.emit_crt0(&palettes, &global_inits),
+            CompileMode::Os => self.emit_os_crt0(&palettes, &global_inits)?,
+        }
 
         // 3. Compile all user functions
         for f in &prog.functions {
@@ -601,6 +648,43 @@ impl Codegen {
         self.e.lda_izy(ZP_SCR_LO);
         self.e.rts();
 
+        // rt_scroll_up: fast scroll rows 2..29 -> 1..28 in SCREEN_MIRROR & clear row 29
+        self.e.label("rt_scroll_up");
+        self.e.ldx_imm(1);
+        self.e.label("rt_sc_row");
+        self.e.lda_abx_lbl("rt_row_ram_lo");
+        self.e.sta_zp(ZP_SCR_LO);
+        self.e.lda_abx_lbl("rt_row_ram_hi");
+        self.e.sta_zp(ZP_SCR_HI);
+        self.e.inx();
+        self.e.lda_abx_lbl("rt_row_ram_lo");
+        self.e.sta_zp(ZP_PTR_LO);
+        self.e.lda_abx_lbl("rt_row_ram_hi");
+        self.e.sta_zp(ZP_PTR_HI);
+        self.e.dex();
+        self.e.ldy_imm(0);
+        self.e.label("rt_sc_col");
+        self.e.lda_izy(ZP_PTR_LO);
+        self.e.sta_izy(ZP_SCR_LO);
+        self.e.iny();
+        self.e.cpy_imm(32);
+        self.e.bne("rt_sc_col");
+        self.e.lda_imm(1);
+        self.e.sta_abx(DIRTY_ROWS);
+        self.e.inx();
+        self.e.cpx_imm(29);
+        self.e.bne("rt_sc_row");
+        self.e.lda_imm(b' ');
+        self.e.ldx_imm(0);
+        self.e.label("rt_sc_clr");
+        self.e.sta_abx(SCREEN_MIRROR + 29 * 32);
+        self.e.inx();
+        self.e.cpx_imm(32);
+        self.e.bne("rt_sc_clr");
+        self.e.lda_imm(1);
+        self.e.sta_abs(DIRTY_ROWS + 29);
+        self.e.rts();
+
         // rt_print(ARG0=x, ARG1=y, PTR_LO/HI=str)
         // Mark row dirty AFTER writing all characters to avoid NMI race!
         self.e.label("rt_print");
@@ -703,7 +787,709 @@ impl Codegen {
         self.e.label("rt_rng_no_xor");
         self.e.sta_zp(ZP_RNG);
         self.e.rts();
+
+        // rt_peek(ARG0=hi, ARG1=lo) -> A
+        self.e.label("rt_peek");
+        self.e.lda_zp(ZP_ARG1);
+        self.e.sta_zp(ZP_PTR_LO);
+        self.e.lda_zp(ZP_ARG0);
+        self.e.sta_zp(ZP_PTR_HI);
+        self.e.ldy_imm(0);
+        self.e.lda_izy(ZP_PTR_LO);
+        self.e.rts();
+
+        // rt_poke(ARG0=hi, ARG1=lo, ARG2=val)
+        self.e.label("rt_poke");
+        self.e.lda_zp(ZP_ARG1);
+        self.e.sta_zp(ZP_PTR_LO);
+        self.e.lda_zp(ZP_ARG0);
+        self.e.sta_zp(ZP_PTR_HI);
+        self.e.ldy_imm(0);
+        self.e.lda_zp(ZP_ARG2);
+        self.e.sta_izy(ZP_PTR_LO);
+        self.e.rts();
         self.e.blank();
+    }
+
+    /// Emit the thin 6502 microkernel boot & 60Hz preemptive NMI scheduler stub for `--os` mode.
+    fn emit_os_crt0(&mut self, palettes: &[u8; 32], global_inits: &[(u8, u8)]) -> Result<(), String> {
+        let putc_param0 = self
+            .fn_params
+            .get("putc")
+            .and_then(|v| v.first().copied())
+            .ok_or_else(|| "OS mode requires `fn putc(ch: u8)`".to_string())?;
+        for req in ["task_clockd", "task_counter", "task_beeper"] {
+            if !self.fn_params.contains_key(req) {
+                return Err(format!("OS mode requires `fn {}()`", req));
+            }
+        }
+
+        self.e.comment("==============================================");
+        self.e.comment("  NES-OS Microkernel Stub (RESET + 60Hz NMI)");
+        self.e.comment("==============================================");
+        self.e.label("rt_reset");
+        self.e.sei();
+        self.e.cld();
+        self.e.ldx_imm(0xFF);
+        self.e.txs();
+
+        // Disable PPU, enable APU Pulse 1 & 2, inhibit APU Frame IRQ
+        self.e.lda_imm(0x00);
+        self.e.sta_abs(0x2000);
+        self.e.sta_abs(0x2001);
+        self.e.lda_imm(0x03);
+        self.e.sta_abs(0x4015);
+        self.e.lda_imm(0x40);
+        self.e.sta_abs(0x4017);
+
+        // Wait 1st VBlank
+        self.e.label("rt_vb1");
+        self.e.bit_abs(0x2002);
+        self.e.bpl("rt_vb1");
+
+        // Clear Zero Page ($00..$FF)
+        self.e.ldx_imm(0x00);
+        self.e.lda_imm(0x00);
+        self.e.label("rt_clr_zp");
+        self.e.sta_zpx(0x00);
+        self.e.inx();
+        self.e.bne("rt_clr_zp");
+
+        // Clear PCB table ($6000..$603F) & DEMO_COUNTER ($6100..$6101)
+        self.e.ldx_imm(0x00);
+        self.e.lda_imm(0x00);
+        self.e.label("rt_clr_pcb");
+        self.e.sta_abx(PCB_BASE);
+        self.e.inx();
+        self.e.cpx_imm(0x40);
+        self.e.bne("rt_clr_pcb");
+        self.e.sta_abs(DEMO_COUNTER);
+        self.e.sta_abs(DEMO_COUNTER + 1);
+
+        // Hide all OAM sprites
+        self.e.ldx_imm(0x00);
+        self.e.lda_imm(0xFF);
+        self.e.label("rt_clr_oam");
+        self.e.sta_abx(0x0200);
+        self.e.inx();
+        self.e.bne("rt_clr_oam");
+
+        // Load Palettes ($3F00..$3F1F)
+        self.e.bit_abs(0x2002);
+        self.e.lda_imm(0x3F);
+        self.e.sta_abs(0x2006);
+        self.e.lda_imm(0x00);
+        self.e.sta_abs(0x2006);
+        for &c in palettes {
+            self.e.lda_imm(c);
+            self.e.sta_abs(0x2007);
+        }
+
+        // Clear Nametable 0 to spaces & Attribute Table 0 to 0x00
+        self.e.bit_abs(0x2002);
+        self.e.lda_imm(0x20);
+        self.e.sta_abs(0x2006);
+        self.e.lda_imm(0x00);
+        self.e.sta_abs(0x2006);
+        self.e.ldy_imm(0);
+        self.e.label("rt_clr_nt_y");
+        self.e.ldx_imm(0);
+        self.e.lda_imm(b' ');
+        self.e.label("rt_clr_nt_x");
+        self.e.sta_abs(0x2007);
+        self.e.inx();
+        self.e.bne("rt_clr_nt_x");
+        self.e.iny();
+        self.e.cpy_imm(4);
+        self.e.bne("rt_clr_nt_y");
+
+        self.e.bit_abs(0x2002);
+        self.e.lda_imm(0x23);
+        self.e.sta_abs(0x2006);
+        self.e.lda_imm(0xC0);
+        self.e.sta_abs(0x2006);
+        self.e.ldx_imm(64);
+        self.e.lda_imm(0x00);
+        self.e.label("rt_clr_attr");
+        self.e.sta_abs(0x2007);
+        self.e.dex();
+        self.e.bne("rt_clr_attr");
+
+        // Clear Screen Mirror ($6400..$67BF)
+        self.e.jsr("rt_clear_screen");
+
+        // Apply user global scalar initializers
+        for &(zp, val) in global_inits {
+            self.e.lda_imm(val);
+            self.e.sta_zp(zp);
+        }
+
+        // Initialize PCB 0 (`shell   `): state=1, SP=$FF
+        self.e.lda_imm(1);
+        self.e.sta_abs(PCB_BASE);
+        self.e.lda_imm(0xFF);
+        self.e.sta_abs(PCB_BASE + 1);
+        for (i, &ch) in b"shell   ".iter().enumerate() {
+            self.e.lda_imm(ch);
+            self.e.sta_abs(PCB_BASE + 4 + i as u16);
+        }
+
+        // Initialize PCB 1 (`clockd  `): stack $01BF..$0180, entry=fn_task_clockd
+        self.emit_init_os_task(1, 0xBF, "fn_task_clockd", b"clockd  ");
+
+        // Cursor starts at (0, 1); clear Keyboard queue ($5000)
+        self.e.lda_imm(0);
+        self.e.sta_zp(ZP_CUR_X);
+        self.e.sta_abs(0x5000);
+        self.e.lda_imm(1);
+        self.e.sta_zp(ZP_CUR_Y);
+
+        // Enable PPU (NMI + BG + Sprites) & interrupts
+        self.e.bit_abs(0x2002);
+        self.e.lda_imm(0x00);
+        self.e.sta_abs(0x2005);
+        self.e.sta_abs(0x2005);
+        self.e.lda_imm(0x80);
+        self.e.sta_abs(0x2000);
+        self.e.lda_imm(0x1E);
+        self.e.sta_abs(0x2001);
+        self.e.cli();
+
+        self.e.jmp("fn_main");
+        self.e.blank();
+
+        // --- 60Hz VBlank NMI Preemptive Scheduler ---
+        self.e.label("rt_nmi");
+        self.e.pha();
+        self.e.txa();
+        self.e.pha();
+        self.e.tya();
+        self.e.pha();
+        // Save per-process compiler scratch bytes ($0C..=$15) on process stack
+        for zp in ZP_SCRATCH_START..=ZP_SCRATCH_END {
+            self.e.lda_zp(zp);
+            self.e.pha();
+        }
+
+        // Update uptime clock (frames -> secs -> mins)
+        self.e.inc_zp(ZP_NMI_CNT);
+        self.e.inc_zp(ZP_UP_FRAMES);
+        self.e.lda_zp(ZP_UP_FRAMES);
+        self.e.cmp_imm(60);
+        self.e.bcc("rt_os_clk_done");
+        self.e.lda_imm(0);
+        self.e.sta_zp(ZP_UP_FRAMES);
+        self.e.inc_zp(ZP_UP_SECS);
+        self.e.lda_zp(ZP_UP_SECS);
+        self.e.cmp_imm(60);
+        self.e.bcc("rt_os_clk_done");
+        self.e.lda_imm(0);
+        self.e.sta_zp(ZP_UP_SECS);
+        self.e.inc_zp(ZP_UP_MINS);
+        self.e.lda_zp(ZP_UP_MINS);
+        self.e.cmp_imm(100);
+        self.e.bcc("rt_os_clk_done");
+        self.e.lda_imm(0);
+        self.e.sta_zp(ZP_UP_MINS);
+        self.e.label("rt_os_clk_done");
+
+        // Flush up to 2 dirty rows to PPU $2000
+        self.e.lda_imm(0);
+        self.e.sta_zp(ZP_NMI_FLUSHED);
+        self.e.ldx_imm(0);
+        self.e.label("rt_nmi_row");
+        self.e.lda_abx(DIRTY_ROWS);
+        self.e.beq("rt_nmi_next");
+        self.e.lda_imm(0);
+        self.e.sta_abx(DIRTY_ROWS);
+
+        self.e.bit_abs(0x2002);
+        self.e.lda_abx_lbl("rt_row_ppu_hi");
+        self.e.sta_abs(0x2006);
+        self.e.lda_abx_lbl("rt_row_ppu_lo");
+        self.e.sta_abs(0x2006);
+
+        self.e.lda_abx_lbl("rt_row_ram_lo");
+        self.e.sta_zp(ZP_NMI_PTR_LO);
+        self.e.lda_abx_lbl("rt_row_ram_hi");
+        self.e.sta_zp(ZP_NMI_PTR_HI);
+
+        self.e.ldy_imm(0);
+        self.e.label("rt_nmi_col");
+        self.e.lda_izy(ZP_NMI_PTR_LO);
+        self.e.sta_abs(0x2007);
+        self.e.iny();
+        self.e.cpy_imm(32);
+        self.e.bne("rt_nmi_col");
+
+        self.e.inc_zp(ZP_NMI_FLUSHED);
+        self.e.lda_zp(ZP_NMI_FLUSHED);
+        self.e.cmp_imm(2);
+        self.e.bcs("rt_nmi_flush_done");
+
+        self.e.label("rt_nmi_next");
+        self.e.inx();
+        self.e.cpx_imm(30);
+        self.e.bne("rt_nmi_row");
+        self.e.label("rt_nmi_flush_done");
+
+        // Reset scroll to (0, 0)
+        self.e.bit_abs(0x2002);
+        self.e.lda_imm(0);
+        self.e.sta_abs(0x2005);
+        self.e.sta_abs(0x2005);
+
+        // Update blinking Sprite 0 cursor
+        self.e.lda_zp(ZP_NMI_CNT);
+        self.e.and_imm(0x10);
+        self.e.bne("rt_os_cur_hide");
+        self.e.lda_zp(ZP_CUR_Y);
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.sec();
+        self.e.sbc_imm(1);
+        self.e.sta_abs(0x0200);
+        self.e.lda_imm(0x7F);
+        self.e.sta_abs(0x0201);
+        self.e.lda_imm(0x00);
+        self.e.sta_abs(0x0202);
+        self.e.lda_zp(ZP_CUR_X);
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.sta_abs(0x0203);
+        self.e.jmp("rt_os_oam_dma");
+        self.e.label("rt_os_cur_hide");
+        self.e.lda_imm(0xFF);
+        self.e.sta_abs(0x0200);
+        self.e.label("rt_os_oam_dma");
+        self.e.lda_imm(0x00);
+        self.e.sta_abs(0x2003);
+        self.e.lda_imm(0x02);
+        self.e.sta_abs(0x4014);
+
+        // Increment PCB[CUR_PID].ticks (16-bit)
+        self.e.lda_zp(ZP_CUR_PID);
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.tax();
+        self.e.inc_abx(PCB_BASE + 2);
+        self.e.bne("rt_os_tick_done");
+        self.e.inc_abx(PCB_BASE + 3);
+        self.e.label("rt_os_tick_done");
+
+        // Skip context switch if SCHED_LOCK != 0
+        self.e.lda_zp(ZP_SCHED_LOCK);
+        self.e.bne("rt_os_nmi_exit");
+
+        // Save SP -> PCB[CUR_PID].saved_sp
+        self.e.tsx();
+        self.e.stx_zp(ZP_NMI_TMP);
+        self.e.lda_zp(ZP_CUR_PID);
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.tax();
+        self.e.lda_zp(ZP_NMI_TMP);
+        self.e.sta_abx(PCB_BASE + 1);
+
+        // Round-robin pick next READY PID (0..3)
+        self.e.lda_zp(ZP_CUR_PID);
+        self.e.sta_zp(ZP_NMI_TMP);
+        self.e.ldy_imm(4);
+        self.e.label("rt_sched_lp");
+        self.e.inc_zp(ZP_NMI_TMP);
+        self.e.lda_zp(ZP_NMI_TMP);
+        self.e.and_imm(0x03);
+        self.e.sta_zp(ZP_NMI_TMP);
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.tax();
+        self.e.lda_abx(PCB_BASE);
+        self.e.cmp_imm(1);
+        self.e.beq("rt_sched_found");
+        self.e.dey();
+        self.e.bne("rt_sched_lp");
+        self.e.lda_imm(0);
+        self.e.sta_zp(ZP_NMI_TMP);
+        self.e.ldx_imm(0);
+
+        self.e.label("rt_sched_found");
+        self.e.lda_zp(ZP_NMI_TMP);
+        self.e.sta_zp(ZP_CUR_PID);
+        self.e.lda_abx(PCB_BASE + 1);
+        self.e.tax();
+        self.e.txs();
+
+        self.e.label("rt_os_nmi_exit");
+        for zp in (ZP_SCRATCH_START..=ZP_SCRATCH_END).rev() {
+            self.e.pla();
+            self.e.sta_zp(zp);
+        }
+        self.e.pla();
+        self.e.tay();
+        self.e.pla();
+        self.e.tax();
+        self.e.pla();
+        self.e.rti();
+
+        self.e.label("rt_irq");
+        self.e.rti();
+        self.e.blank();
+
+        // --- Shared & OS Runtime Subroutines ---
+        self.e.label("rt_clear_screen");
+        self.e.ldx_imm(0);
+        self.e.label("rt_cs_row");
+        self.e.lda_abx_lbl("rt_row_ram_lo");
+        self.e.sta_zp(ZP_SCR_LO);
+        self.e.lda_abx_lbl("rt_row_ram_hi");
+        self.e.sta_zp(ZP_SCR_HI);
+        self.e.lda_imm(b' ');
+        self.e.ldy_imm(0);
+        self.e.label("rt_cs_col");
+        self.e.sta_izy(ZP_SCR_LO);
+        self.e.iny();
+        self.e.cpy_imm(32);
+        self.e.bne("rt_cs_col");
+        self.e.lda_imm(1);
+        self.e.sta_abx(DIRTY_ROWS);
+        self.e.inx();
+        self.e.cpx_imm(30);
+        self.e.bne("rt_cs_row");
+        self.e.rts();
+
+        self.e.label("rt_set_tile");
+        self.e.ldx_zp(ZP_ARG1);
+        self.e.lda_abx_lbl("rt_row_ram_lo");
+        self.e.sta_zp(ZP_SCR_LO);
+        self.e.lda_abx_lbl("rt_row_ram_hi");
+        self.e.sta_zp(ZP_SCR_HI);
+        self.e.ldy_zp(ZP_ARG0);
+        self.e.lda_zp(ZP_ARG2);
+        self.e.sta_izy(ZP_SCR_LO);
+        self.e.lda_imm(1);
+        self.e.sta_abx(DIRTY_ROWS);
+        self.e.rts();
+
+        self.e.label("rt_get_tile");
+        self.e.ldx_zp(ZP_ARG1);
+        self.e.lda_abx_lbl("rt_row_ram_lo");
+        self.e.sta_zp(ZP_SCR_LO);
+        self.e.lda_abx_lbl("rt_row_ram_hi");
+        self.e.sta_zp(ZP_SCR_HI);
+        self.e.ldy_zp(ZP_ARG0);
+        self.e.lda_izy(ZP_SCR_LO);
+        self.e.rts();
+
+        // rt_scroll_up: fast scroll rows 2..29 -> 1..28 in SCREEN_MIRROR & clear row 29
+        self.e.label("rt_scroll_up");
+        self.e.ldx_imm(1);
+        self.e.label("rt_sc_row");
+        self.e.lda_abx_lbl("rt_row_ram_lo");
+        self.e.sta_zp(ZP_SCR_LO);
+        self.e.lda_abx_lbl("rt_row_ram_hi");
+        self.e.sta_zp(ZP_SCR_HI);
+        self.e.inx();
+        self.e.lda_abx_lbl("rt_row_ram_lo");
+        self.e.sta_zp(ZP_PTR_LO);
+        self.e.lda_abx_lbl("rt_row_ram_hi");
+        self.e.sta_zp(ZP_PTR_HI);
+        self.e.dex();
+        self.e.ldy_imm(0);
+        self.e.label("rt_sc_col");
+        self.e.lda_izy(ZP_PTR_LO);
+        self.e.sta_izy(ZP_SCR_LO);
+        self.e.iny();
+        self.e.cpy_imm(32);
+        self.e.bne("rt_sc_col");
+        self.e.lda_imm(1);
+        self.e.sta_abx(DIRTY_ROWS);
+        self.e.inx();
+        self.e.cpx_imm(29);
+        self.e.bne("rt_sc_row");
+        self.e.lda_imm(b' ');
+        self.e.ldx_imm(0);
+        self.e.label("rt_sc_clr");
+        self.e.sta_abx(SCREEN_MIRROR + 29 * 32);
+        self.e.inx();
+        self.e.cpx_imm(32);
+        self.e.bne("rt_sc_clr");
+        self.e.lda_imm(1);
+        self.e.sta_abs(DIRTY_ROWS + 29);
+        self.e.rts();
+
+        self.e.label("rt_print");
+        self.e.ldx_zp(ZP_ARG1);
+        self.e.lda_abx_lbl("rt_row_ram_lo");
+        self.e.sta_zp(ZP_SCR_LO);
+        self.e.lda_abx_lbl("rt_row_ram_hi");
+        self.e.sta_zp(ZP_SCR_HI);
+        self.e.ldy_imm(0);
+        self.e.label("rt_pr_lp");
+        self.e.lda_izy(ZP_PTR_LO);
+        self.e.beq("rt_pr_done");
+        self.e.sta_zp(ZP_TMP0);
+        self.e.tya();
+        self.e.pha();
+        self.e.clc();
+        self.e.adc_zp(ZP_ARG0);
+        self.e.tay();
+        self.e.lda_zp(ZP_TMP0);
+        self.e.sta_izy(ZP_SCR_LO);
+        self.e.pla();
+        self.e.tay();
+        self.e.iny();
+        self.e.jmp("rt_pr_lp");
+        self.e.label("rt_pr_done");
+        self.e.ldx_zp(ZP_ARG1);
+        self.e.lda_imm(1);
+        self.e.sta_abx(DIRTY_ROWS);
+        self.e.rts();
+
+        self.e.label("rt_print_u8");
+        self.e.lda_zp(ZP_ARG2);
+        self.e.ldx_imm(0);
+        self.e.label("rt_pu8_div");
+        self.e.cmp_imm(10);
+        self.e.bcc("rt_pu8_out");
+        self.e.sec();
+        self.e.sbc_imm(10);
+        self.e.inx();
+        self.e.jmp("rt_pu8_div");
+        self.e.label("rt_pu8_out");
+        self.e.clc();
+        self.e.adc_imm(b'0');
+        self.e.sta_zp(ZP_TMP1);
+        self.e.txa();
+        self.e.clc();
+        self.e.adc_imm(b'0');
+        self.e.sta_zp(ZP_ARG2);
+        self.e.jsr("rt_set_tile");
+        self.e.inc_zp(ZP_ARG0);
+        self.e.lda_zp(ZP_TMP1);
+        self.e.sta_zp(ZP_ARG2);
+        self.e.jsr("rt_set_tile");
+        self.e.rts();
+
+        self.e.label("rt_beep");
+        self.e.lda_imm(0x8A);
+        self.e.sta_abs(0x4000);
+        self.e.lda_imm(0x00);
+        self.e.sta_abs(0x4001);
+        self.e.lda_zp(ZP_ARG0);
+        self.e.sta_abs(0x4002);
+        self.e.lda_zp(ZP_ARG1);
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.sta_abs(0x4003);
+        self.e.rts();
+
+        self.e.label("rt_peek");
+        self.e.lda_zp(ZP_ARG1);
+        self.e.sta_zp(ZP_PTR_LO);
+        self.e.lda_zp(ZP_ARG0);
+        self.e.sta_zp(ZP_PTR_HI);
+        self.e.ldy_imm(0);
+        self.e.lda_izy(ZP_PTR_LO);
+        self.e.rts();
+
+        self.e.label("rt_poke");
+        self.e.lda_zp(ZP_ARG1);
+        self.e.sta_zp(ZP_PTR_LO);
+        self.e.lda_zp(ZP_ARG0);
+        self.e.sta_zp(ZP_PTR_HI);
+        self.e.ldy_imm(0);
+        self.e.lda_zp(ZP_ARG2);
+        self.e.sta_izy(ZP_PTR_LO);
+        self.e.rts();
+
+        // rt_puts: streams NUL-terminated string at (ZP_PTR_LO/HI) into user `fn putc(ch: u8)`
+        self.e.label("rt_puts");
+        self.e.ldy_imm(0);
+        self.e.lda_izy(ZP_PTR_LO);
+        self.e.beq("rt_puts_done");
+        self.e.sta_zp(putc_param0);
+        self.e.lda_zp(ZP_PTR_LO);
+        self.e.pha();
+        self.e.lda_zp(ZP_PTR_HI);
+        self.e.pha();
+        self.e.jsr("fn_putc");
+        self.e.pla();
+        self.e.sta_zp(ZP_PTR_HI);
+        self.e.pla();
+        self.e.sta_zp(ZP_PTR_LO);
+        self.e.inc_zp(ZP_PTR_LO);
+        self.e.bne("rt_puts");
+        self.e.inc_zp(ZP_PTR_HI);
+        self.e.jmp("rt_puts");
+        self.e.label("rt_puts_done");
+        self.e.rts();
+
+        // rt_cmd_eq: returns 1 if CMD_BUF ($0340) equals NUL-terminated string at (ZP_PTR_LO/HI)
+        self.e.label("rt_cmd_eq");
+        self.e.ldy_imm(0);
+        self.e.ldx_imm(0);
+        self.e.label("rt_ceq_lp");
+        self.e.lda_izy(ZP_PTR_LO);
+        self.e.beq("rt_ceq_end");
+        self.e.cmp_abx(CMD_BUF_ADDR);
+        self.e.bne("rt_ceq_no");
+        self.e.iny();
+        self.e.inx();
+        self.e.jmp("rt_ceq_lp");
+        self.e.label("rt_ceq_end");
+        self.e.lda_abx(CMD_BUF_ADDR);
+        self.e.bne("rt_ceq_no");
+        self.e.lda_imm(1);
+        self.e.rts();
+        self.e.label("rt_ceq_no");
+        self.e.lda_imm(0);
+        self.e.rts();
+
+        // rt_cmd_prefix: returns 1 if CMD_BUF ($0340) starts with string at (ZP_PTR_LO/HI)
+        self.e.label("rt_cmd_prefix");
+        self.e.ldy_imm(0);
+        self.e.ldx_imm(0);
+        self.e.label("rt_cpre_lp");
+        self.e.lda_izy(ZP_PTR_LO);
+        self.e.beq("rt_cpre_yes");
+        self.e.cmp_abx(CMD_BUF_ADDR);
+        self.e.bne("rt_cpre_no");
+        self.e.iny();
+        self.e.inx();
+        self.e.jmp("rt_cpre_lp");
+        self.e.label("rt_cpre_yes");
+        self.e.lda_imm(1);
+        self.e.rts();
+        self.e.label("rt_cpre_no");
+        self.e.lda_imm(0);
+        self.e.rts();
+
+        // rt_spawn_task(ARG0=pid [2|3], ARG1=kind [0=counter, 1=beeper])
+        self.e.label("rt_spawn_task");
+        self.e.lda_imm(1);
+        self.e.sta_zp(ZP_SCHED_LOCK);
+        self.e.lda_zp(ZP_ARG0);
+        self.e.cmp_imm(2);
+        self.e.beq("rt_sp_pid2");
+        self.e.lda_imm(0x3F);
+        self.e.sta_zp(ZP_TMP0); // stack top for PID 3
+        self.e.jmp("rt_sp_kind");
+        self.e.label("rt_sp_pid2");
+        self.e.lda_imm(0x7F);
+        self.e.sta_zp(ZP_TMP0); // stack top for PID 2
+        self.e.label("rt_sp_kind");
+        self.e.lda_zp(ZP_ARG1);
+        self.e.bne("rt_sp_beeper");
+        self.e.lda_lo("fn_task_counter");
+        self.e.sta_zp(ZP_SCR_LO);
+        self.e.lda_hi("fn_task_counter");
+        self.e.sta_zp(ZP_SCR_HI);
+        self.e.lda_lo("rt_name_counter");
+        self.e.sta_zp(ZP_PTR_LO);
+        self.e.lda_hi("rt_name_counter");
+        self.e.sta_zp(ZP_PTR_HI);
+        self.e.jmp("rt_sp_build");
+        self.e.label("rt_sp_beeper");
+        self.e.lda_lo("fn_task_beeper");
+        self.e.sta_zp(ZP_SCR_LO);
+        self.e.lda_hi("fn_task_beeper");
+        self.e.sta_zp(ZP_SCR_HI);
+        self.e.lda_lo("rt_name_beeper");
+        self.e.sta_zp(ZP_PTR_LO);
+        self.e.lda_hi("rt_name_beeper");
+        self.e.sta_zp(ZP_PTR_HI);
+
+        self.e.label("rt_sp_build");
+        self.e.ldx_zp(ZP_TMP0);
+        self.e.lda_zp(ZP_SCR_HI);
+        self.e.sta_abx(0x0100);
+        self.e.dex();
+        self.e.lda_zp(ZP_SCR_LO);
+        self.e.sta_abx(0x0100);
+        self.e.dex();
+        self.e.lda_imm(0x20); // P
+        self.e.sta_abx(0x0100);
+        self.e.dex();
+        // 13 zero bytes: A, X, Y + 10 scratch ZP bytes
+        self.e.ldy_imm(13);
+        self.e.lda_imm(0);
+        self.e.label("rt_sp_zero");
+        self.e.sta_abx(0x0100);
+        self.e.dex();
+        self.e.dey();
+        self.e.bne("rt_sp_zero");
+        self.e.stx_zp(ZP_TMP1); // saved_sp = stack_top - 16
+
+        // Fill PCB[pid]
+        self.e.lda_zp(ZP_ARG0);
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.tax();
+        self.e.lda_zp(ZP_TMP1);
+        self.e.sta_abx(PCB_BASE + 1);
+        self.e.lda_imm(0);
+        self.e.sta_abx(PCB_BASE + 2);
+        self.e.sta_abx(PCB_BASE + 3);
+        self.e.ldy_imm(0);
+        self.e.label("rt_sp_nm");
+        self.e.lda_izy(ZP_PTR_LO);
+        self.e.sta_abx(PCB_BASE + 4);
+        self.e.inx();
+        self.e.iny();
+        self.e.cpy_imm(8);
+        self.e.bne("rt_sp_nm");
+
+        self.e.lda_zp(ZP_ARG0);
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.asl_a();
+        self.e.tax();
+        self.e.lda_imm(1); // READY
+        self.e.sta_abx(PCB_BASE);
+        self.e.lda_imm(0);
+        self.e.sta_zp(ZP_SCHED_LOCK);
+        self.e.rts();
+
+        self.e.label("rt_name_counter");
+        self.e.db(b"counter ");
+        self.e.label("rt_name_beeper");
+        self.e.db(b"beeper  ");
+        self.e.blank();
+        Ok(())
+    }
+
+    fn emit_init_os_task(&mut self, pid: u8, stack_top: u8, entry_lbl: &str, name: &[u8; 8]) {
+        let pcb = PCB_BASE + (pid as u16) * 16;
+        self.e.lda_hi(entry_lbl);
+        self.e.sta_abs(0x0100 + stack_top as u16);
+        self.e.lda_lo(entry_lbl);
+        self.e.sta_abs(0x0100 + (stack_top - 1) as u16);
+        self.e.lda_imm(0x20); // P
+        self.e.sta_abs(0x0100 + (stack_top - 2) as u16);
+        self.e.lda_imm(0x00);
+        for off in 3u8..=15u8 {
+            self.e.sta_abs(0x0100 + (stack_top - off) as u16);
+        }
+        self.e.lda_imm(stack_top - 16);
+        self.e.sta_abs(pcb + 1);
+        for (i, &ch) in name.iter().enumerate() {
+            self.e.lda_imm(ch);
+            self.e.sta_abs(pcb + 4 + i as u16);
+        }
+        self.e.lda_imm(1);
+        self.e.sta_abs(pcb);
     }
 
     fn compile_function(&mut self, f: &FnDef) -> Result<(), String> {
@@ -1091,6 +1877,9 @@ impl Codegen {
             "clear_screen" => {
                 self.e.jsr("rt_clear_screen");
             }
+            "scroll_screen" => {
+                self.e.jsr("rt_scroll_up");
+            }
             "set_tile" => {
                 if args.len() != 3 {
                     return Err("`set_tile(x, y, tile)` expects 3 arguments".to_string());
@@ -1142,6 +1931,85 @@ impl Codegen {
                 }
                 self.eval_args_to_zp(args, &[ZP_ARG0, ZP_ARG1])?;
                 self.e.jsr("rt_beep");
+            }
+            "peek" => {
+                if args.len() != 2 {
+                    return Err("`peek(hi, lo)` expects 2 arguments".to_string());
+                }
+                self.eval_args_to_zp(args, &[ZP_ARG0, ZP_ARG1])?;
+                self.e.jsr("rt_peek");
+            }
+            "poke" => {
+                if args.len() != 3 {
+                    return Err("`poke(hi, lo, val)` expects 3 arguments".to_string());
+                }
+                self.eval_args_to_zp(args, &[ZP_ARG0, ZP_ARG1, ZP_ARG2])?;
+                self.e.jsr("rt_poke");
+            }
+            "puts" => {
+                if args.len() != 1 {
+                    return Err("`puts(\"text\")` expects 1 string literal argument".to_string());
+                }
+                let text = match &args[0] {
+                    Expr::StringLit(s) => s.clone(),
+                    _ => return Err("Argument to `puts` must be a string literal".to_string()),
+                };
+                let str_lbl = self.fresh_label("str");
+                self.string_pool.push((str_lbl.clone(), text));
+                self.e.lda_lo(&str_lbl);
+                self.e.sta_zp(ZP_PTR_LO);
+                self.e.lda_hi(&str_lbl);
+                self.e.sta_zp(ZP_PTR_HI);
+                self.e.jsr("rt_puts");
+            }
+            "cmd_eq" => {
+                if args.len() != 1 {
+                    return Err("`cmd_eq(\"cmd\")` expects 1 string literal argument".to_string());
+                }
+                let text = match &args[0] {
+                    Expr::StringLit(s) => s.clone(),
+                    _ => return Err("Argument to `cmd_eq` must be a string literal".to_string()),
+                };
+                let str_lbl = self.fresh_label("str");
+                self.string_pool.push((str_lbl.clone(), text));
+                self.e.lda_lo(&str_lbl);
+                self.e.sta_zp(ZP_PTR_LO);
+                self.e.lda_hi(&str_lbl);
+                self.e.sta_zp(ZP_PTR_HI);
+                self.e.jsr("rt_cmd_eq");
+            }
+            "cmd_prefix" => {
+                if args.len() != 1 {
+                    return Err("`cmd_prefix(\"cmd \")` expects 1 string literal argument".to_string());
+                }
+                let text = match &args[0] {
+                    Expr::StringLit(s) => s.clone(),
+                    _ => return Err("Argument to `cmd_prefix` must be a string literal".to_string()),
+                };
+                let str_lbl = self.fresh_label("str");
+                self.string_pool.push((str_lbl.clone(), text));
+                self.e.lda_lo(&str_lbl);
+                self.e.sta_zp(ZP_PTR_LO);
+                self.e.lda_hi(&str_lbl);
+                self.e.sta_zp(ZP_PTR_HI);
+                self.e.jsr("rt_cmd_prefix");
+            }
+            "spawn_task" => {
+                if args.len() != 2 {
+                    return Err("`spawn_task(pid, kind)` expects 2 arguments".to_string());
+                }
+                self.eval_args_to_zp(args, &[ZP_ARG0, ZP_ARG1])?;
+                self.e.jsr("rt_spawn_task");
+            }
+            "sched_lock" => {
+                if args.len() != 1 {
+                    return Err("`sched_lock(v)` expects 1 argument".to_string());
+                }
+                self.compile_expr(&args[0])?;
+                self.e.sta_zp(ZP_SCHED_LOCK);
+            }
+            "reboot" => {
+                self.e.jmp("rt_reset");
             }
             _ => {
                 let param_zps = self
@@ -1224,6 +2092,10 @@ fn encode_tile(rows: &[String; 8]) -> Result<([u8; 8], [u8; 8]), String> {
 }
 
 pub fn generate(prog: &Program) -> Result<CompiledOutput, String> {
-    let mut cg = Codegen::new();
+    generate_with_mode(prog, CompileMode::Game)
+}
+
+pub fn generate_with_mode(prog: &Program, mode: CompileMode) -> Result<CompiledOutput, String> {
+    let mut cg = Codegen::new(mode);
     cg.compile(prog)
 }
