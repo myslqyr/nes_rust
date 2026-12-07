@@ -6,18 +6,12 @@ use std::collections::HashMap;
 // Zero-page runtime registers ($00-$1F)
 const ZP_VBLANK: u8 = 0x00;      // Game: VBlank flag | OS: CUR_PID
 const ZP_CUR_PID: u8 = 0x00;
-const ZP_PAD: u8 = 0x01;         // Game: Pad state   | OS: UP_FRAMES
-const ZP_UP_FRAMES: u8 = 0x01;
-const ZP_RNG: u8 = 0x02;         // Game: RNG seed    | OS: UP_SECS
-const ZP_UP_SECS: u8 = 0x02;
-const ZP_FRAME: u8 = 0x03;       // Game: Frame count | OS: UP_MINS
-const ZP_UP_MINS: u8 = 0x03;
+const ZP_PAD: u8 = 0x01;         // Game: Pad state
+const ZP_RNG: u8 = 0x02;         // Game: RNG seed
+const ZP_FRAME: u8 = 0x03;       // Game: Frame count
 const ZP_NMI_PTR_LO: u8 = 0x04;  // NMI-exclusive
 const ZP_NMI_PTR_HI: u8 = 0x05;  // NMI-exclusive
-const ZP_CUR_X: u8 = 0x06;       // OS cursor X (0..31)
-const ZP_CUR_Y: u8 = 0x07;       // OS cursor Y (1..29)
 const ZP_NMI_FLUSHED: u8 = 0x08; // NMI-exclusive
-const ZP_NMI_CNT: u8 = 0x09;     // OS blink frame counter
 const ZP_NMI_TMP: u8 = 0x0A;     // NMI-exclusive
 const ZP_SCHED_LOCK: u8 = 0x0B;  // OS scheduler lock
 
@@ -39,10 +33,8 @@ const ZP_ARG4: u8 = 0x17;
 
 // Memory layout
 const DIRTY_ROWS: u16 = 0x0300; // 30 bytes
-const CMD_BUF_ADDR: u16 = 0x0340; // 32 bytes (OS Shell command buffer)
 const ARRAY_RAM_START: u16 = 0x0400; // 1KB ($0400..$07FF), overflows to $6000..$63FF
-const PCB_BASE: u16 = 0x6000; // OS Mode: 4 PCBs * 16 bytes ($6000..$603F)
-const DEMO_COUNTER: u16 = 0x6100; // OS Mode: 2-byte live counter
+const PCB_BASE: u16 = 0x6000; // OS Mode ABI: PCB[pid].saved_sp at PCB_BASE + pid*16 + 1
 const SCREEN_MIRROR: u16 = 0x6400; // 30 * 32 = 960 bytes ($6400..$67BF)
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,16 +117,13 @@ impl Emitter {
     fn stx_zp(&mut self, z: u8) { self.asm.stx_zp(z); self.text.push_str(&format!("    STX ${:02X}\n", z)); }
     fn cmp_imm(&mut self, v: u8) { self.asm.cmp_imm(v); self.text.push_str(&format!("    CMP #${:02X}\n", v)); }
     fn cmp_zp(&mut self, z: u8) { self.asm.cmp_zp(z); self.text.push_str(&format!("    CMP ${:02X}\n", z)); }
-    fn cmp_abx(&mut self, a: u16) { self.asm.cmp_abx(a); self.text.push_str(&format!("    CMP ${:04X},X\n", a)); }
     fn cpx_imm(&mut self, v: u8) { self.asm.cpx_imm(v); self.text.push_str(&format!("    CPX #${:02X}\n", v)); }
     fn cpy_imm(&mut self, v: u8) { self.asm.cpy_imm(v); self.text.push_str(&format!("    CPY #${:02X}\n", v)); }
 
     fn inc_zp(&mut self, z: u8) { self.asm.inc_zp(z); self.text.push_str(&format!("    INC ${:02X}\n", z)); }
-    fn inc_abx(&mut self, a: u16) { self.asm.inc_abx(a); self.text.push_str(&format!("    INC ${:04X},X\n", a)); }
     fn inx(&mut self) { self.asm.inx(); self.text.push_str("    INX\n"); }
     fn iny(&mut self) { self.asm.iny(); self.text.push_str("    INY\n"); }
     fn dex(&mut self) { self.asm.dex(); self.text.push_str("    DEX\n"); }
-    fn dey(&mut self) { self.asm.dey(); self.text.push_str("    DEY\n"); }
 
     fn asl_a(&mut self) { self.asm.asl_a(); self.text.push_str("    ASL A\n"); }
     fn lsr_a(&mut self) { self.asm.lsr_a(); self.text.push_str("    LSR A\n"); }
@@ -811,21 +800,22 @@ impl Codegen {
         self.e.blank();
     }
 
-    /// Emit the thin 6502 microkernel boot & 60Hz preemptive NMI scheduler stub for `--os` mode.
+    /// Emit the minimal, OS-agnostic 6502 hardware reset & 60Hz NMI context-switch stub for `--os` mode.
+    /// All OS policies (PCB init, process creation, uptime clock, cursor UI, scheduling) live in `os/nes_os.nl`.
     fn emit_os_crt0(&mut self, palettes: &[u8; 32], global_inits: &[(u8, u8)]) -> Result<(), String> {
         let putc_param0 = self
             .fn_params
             .get("putc")
             .and_then(|v| v.first().copied())
             .ok_or_else(|| "OS mode requires `fn putc(ch: u8)`".to_string())?;
-        for req in ["task_clockd", "task_counter", "task_beeper"] {
-            if !self.fn_params.contains_key(req) {
-                return Err(format!("OS mode requires `fn {}()`", req));
-            }
-        }
+        let schedule_param0 = self
+            .fn_params
+            .get("schedule")
+            .and_then(|v| v.first().copied())
+            .ok_or_else(|| "OS mode requires `fn schedule(cur: u8)`".to_string())?;
 
         self.e.comment("==============================================");
-        self.e.comment("  NES-OS Microkernel Stub (RESET + 60Hz NMI)");
+        self.e.comment("  Bare-Metal 6502 OS Stub (RESET + NMI ABI)");
         self.e.comment("==============================================");
         self.e.label("rt_reset");
         self.e.sei();
@@ -854,17 +844,6 @@ impl Codegen {
         self.e.sta_zpx(0x00);
         self.e.inx();
         self.e.bne("rt_clr_zp");
-
-        // Clear PCB table ($6000..$603F) & DEMO_COUNTER ($6100..$6101)
-        self.e.ldx_imm(0x00);
-        self.e.lda_imm(0x00);
-        self.e.label("rt_clr_pcb");
-        self.e.sta_abx(PCB_BASE);
-        self.e.inx();
-        self.e.cpx_imm(0x40);
-        self.e.bne("rt_clr_pcb");
-        self.e.sta_abs(DEMO_COUNTER);
-        self.e.sta_abs(DEMO_COUNTER + 1);
 
         // Hide all OAM sprites
         self.e.ldx_imm(0x00);
@@ -924,25 +903,9 @@ impl Codegen {
             self.e.sta_zp(zp);
         }
 
-        // Initialize PCB 0 (`shell   `): state=1, SP=$FF
+        // Keep scheduler locked until OS `main()` finishes initializing its PCB table
         self.e.lda_imm(1);
-        self.e.sta_abs(PCB_BASE);
-        self.e.lda_imm(0xFF);
-        self.e.sta_abs(PCB_BASE + 1);
-        for (i, &ch) in b"shell   ".iter().enumerate() {
-            self.e.lda_imm(ch);
-            self.e.sta_abs(PCB_BASE + 4 + i as u16);
-        }
-
-        // Initialize PCB 1 (`clockd  `): stack $01BF..$0180, entry=fn_task_clockd
-        self.emit_init_os_task(1, 0xBF, "fn_task_clockd", b"clockd  ");
-
-        // Cursor starts at (0, 1); clear Keyboard queue ($5000)
-        self.e.lda_imm(0);
-        self.e.sta_zp(ZP_CUR_X);
-        self.e.sta_abs(0x5000);
-        self.e.lda_imm(1);
-        self.e.sta_zp(ZP_CUR_Y);
+        self.e.sta_zp(ZP_SCHED_LOCK);
 
         // Enable PPU (NMI + BG + Sprites) & interrupts
         self.e.bit_abs(0x2002);
@@ -958,7 +921,7 @@ impl Codegen {
         self.e.jmp("fn_main");
         self.e.blank();
 
-        // --- 60Hz VBlank NMI Preemptive Scheduler ---
+        // --- 60Hz VBlank NMI: Hardware Flush + Context Switch ABI ---
         self.e.label("rt_nmi");
         self.e.pha();
         self.e.txa();
@@ -971,29 +934,7 @@ impl Codegen {
             self.e.pha();
         }
 
-        // Update uptime clock (frames -> secs -> mins)
-        self.e.inc_zp(ZP_NMI_CNT);
-        self.e.inc_zp(ZP_UP_FRAMES);
-        self.e.lda_zp(ZP_UP_FRAMES);
-        self.e.cmp_imm(60);
-        self.e.bcc("rt_os_clk_done");
-        self.e.lda_imm(0);
-        self.e.sta_zp(ZP_UP_FRAMES);
-        self.e.inc_zp(ZP_UP_SECS);
-        self.e.lda_zp(ZP_UP_SECS);
-        self.e.cmp_imm(60);
-        self.e.bcc("rt_os_clk_done");
-        self.e.lda_imm(0);
-        self.e.sta_zp(ZP_UP_SECS);
-        self.e.inc_zp(ZP_UP_MINS);
-        self.e.lda_zp(ZP_UP_MINS);
-        self.e.cmp_imm(100);
-        self.e.bcc("rt_os_clk_done");
-        self.e.lda_imm(0);
-        self.e.sta_zp(ZP_UP_MINS);
-        self.e.label("rt_os_clk_done");
-
-        // Flush up to 2 dirty rows to PPU $2000
+        // Flush up to 2 dirty rows to PPU $2000 (safely within 2273-cycle NTSC VBlank)
         self.e.lda_imm(0);
         self.e.sta_zp(ZP_NMI_FLUSHED);
         self.e.ldx_imm(0);
@@ -1033,55 +974,16 @@ impl Codegen {
         self.e.bne("rt_nmi_row");
         self.e.label("rt_nmi_flush_done");
 
-        // Reset scroll to (0, 0)
+        // Reset scroll to (0, 0) & OAM DMA ($0200 -> PPU OAM)
         self.e.bit_abs(0x2002);
         self.e.lda_imm(0);
         self.e.sta_abs(0x2005);
         self.e.sta_abs(0x2005);
-
-        // Update blinking Sprite 0 cursor
-        self.e.lda_zp(ZP_NMI_CNT);
-        self.e.and_imm(0x10);
-        self.e.bne("rt_os_cur_hide");
-        self.e.lda_zp(ZP_CUR_Y);
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.sec();
-        self.e.sbc_imm(1);
-        self.e.sta_abs(0x0200);
-        self.e.lda_imm(0x7F);
-        self.e.sta_abs(0x0201);
-        self.e.lda_imm(0x00);
-        self.e.sta_abs(0x0202);
-        self.e.lda_zp(ZP_CUR_X);
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.sta_abs(0x0203);
-        self.e.jmp("rt_os_oam_dma");
-        self.e.label("rt_os_cur_hide");
-        self.e.lda_imm(0xFF);
-        self.e.sta_abs(0x0200);
-        self.e.label("rt_os_oam_dma");
-        self.e.lda_imm(0x00);
         self.e.sta_abs(0x2003);
         self.e.lda_imm(0x02);
         self.e.sta_abs(0x4014);
 
-        // Increment PCB[CUR_PID].ticks (16-bit)
-        self.e.lda_zp(ZP_CUR_PID);
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.tax();
-        self.e.inc_abx(PCB_BASE + 2);
-        self.e.bne("rt_os_tick_done");
-        self.e.inc_abx(PCB_BASE + 3);
-        self.e.label("rt_os_tick_done");
-
-        // Skip context switch if SCHED_LOCK != 0
+        // Skip scheduling & context switch if SCHED_LOCK != 0
         self.e.lda_zp(ZP_SCHED_LOCK);
         self.e.bne("rt_os_nmi_exit");
 
@@ -1097,32 +999,18 @@ impl Codegen {
         self.e.lda_zp(ZP_NMI_TMP);
         self.e.sta_abx(PCB_BASE + 1);
 
-        // Round-robin pick next READY PID (0..3)
+        // Call OS-defined `fn schedule(cur: u8) -> next_pid`
+        // (OS handles uptime clock, cursor sprite, tick accounting, and scheduling policy!)
         self.e.lda_zp(ZP_CUR_PID);
-        self.e.sta_zp(ZP_NMI_TMP);
-        self.e.ldy_imm(4);
-        self.e.label("rt_sched_lp");
-        self.e.inc_zp(ZP_NMI_TMP);
-        self.e.lda_zp(ZP_NMI_TMP);
+        self.e.sta_zp(schedule_param0);
+        self.e.jsr("fn_schedule");
         self.e.and_imm(0x03);
-        self.e.sta_zp(ZP_NMI_TMP);
+        self.e.sta_zp(ZP_CUR_PID);
         self.e.asl_a();
         self.e.asl_a();
         self.e.asl_a();
         self.e.asl_a();
         self.e.tax();
-        self.e.lda_abx(PCB_BASE);
-        self.e.cmp_imm(1);
-        self.e.beq("rt_sched_found");
-        self.e.dey();
-        self.e.bne("rt_sched_lp");
-        self.e.lda_imm(0);
-        self.e.sta_zp(ZP_NMI_TMP);
-        self.e.ldx_imm(0);
-
-        self.e.label("rt_sched_found");
-        self.e.lda_zp(ZP_NMI_TMP);
-        self.e.sta_zp(ZP_CUR_PID);
         self.e.lda_abx(PCB_BASE + 1);
         self.e.tax();
         self.e.txs();
@@ -1143,7 +1031,7 @@ impl Codegen {
         self.e.rti();
         self.e.blank();
 
-        // --- Shared & OS Runtime Subroutines ---
+        // --- Generic Low-Level Runtime Subroutines ---
         self.e.label("rt_clear_screen");
         self.e.ldx_imm(0);
         self.e.label("rt_cs_row");
@@ -1188,7 +1076,6 @@ impl Codegen {
         self.e.lda_izy(ZP_SCR_LO);
         self.e.rts();
 
-        // rt_scroll_up: fast scroll rows 2..29 -> 1..28 in SCREEN_MIRROR & clear row 29
         self.e.label("rt_scroll_up");
         self.e.ldx_imm(1);
         self.e.label("rt_sc_row");
@@ -1333,163 +1220,47 @@ impl Codegen {
         self.e.label("rt_puts_done");
         self.e.rts();
 
-        // rt_cmd_eq: returns 1 if CMD_BUF ($0340) equals NUL-terminated string at (ZP_PTR_LO/HI)
-        self.e.label("rt_cmd_eq");
+        // Generic rt_str_eq: compares NUL-terminated array at (ZP_SCR_LO/HI) vs literal at (ZP_PTR_LO/HI)
+        self.e.label("rt_str_eq");
         self.e.ldy_imm(0);
-        self.e.ldx_imm(0);
-        self.e.label("rt_ceq_lp");
+        self.e.label("rt_seq_lp");
         self.e.lda_izy(ZP_PTR_LO);
-        self.e.beq("rt_ceq_end");
-        self.e.cmp_abx(CMD_BUF_ADDR);
-        self.e.bne("rt_ceq_no");
+        self.e.beq("rt_seq_end");
+        self.e.sta_zp(ZP_TMP0);
+        self.e.lda_izy(ZP_SCR_LO);
+        self.e.cmp_zp(ZP_TMP0);
+        self.e.bne("rt_seq_no");
         self.e.iny();
-        self.e.inx();
-        self.e.jmp("rt_ceq_lp");
-        self.e.label("rt_ceq_end");
-        self.e.lda_abx(CMD_BUF_ADDR);
-        self.e.bne("rt_ceq_no");
+        self.e.jmp("rt_seq_lp");
+        self.e.label("rt_seq_end");
+        self.e.lda_izy(ZP_SCR_LO);
+        self.e.bne("rt_seq_no");
         self.e.lda_imm(1);
         self.e.rts();
-        self.e.label("rt_ceq_no");
+        self.e.label("rt_seq_no");
         self.e.lda_imm(0);
         self.e.rts();
 
-        // rt_cmd_prefix: returns 1 if CMD_BUF ($0340) starts with string at (ZP_PTR_LO/HI)
-        self.e.label("rt_cmd_prefix");
+        // Generic rt_str_prefix: checks if array at (ZP_SCR_LO/HI) starts with literal at (ZP_PTR_LO/HI)
+        self.e.label("rt_str_prefix");
         self.e.ldy_imm(0);
-        self.e.ldx_imm(0);
-        self.e.label("rt_cpre_lp");
+        self.e.label("rt_spre_lp");
         self.e.lda_izy(ZP_PTR_LO);
-        self.e.beq("rt_cpre_yes");
-        self.e.cmp_abx(CMD_BUF_ADDR);
-        self.e.bne("rt_cpre_no");
+        self.e.beq("rt_spre_yes");
+        self.e.sta_zp(ZP_TMP0);
+        self.e.lda_izy(ZP_SCR_LO);
+        self.e.cmp_zp(ZP_TMP0);
+        self.e.bne("rt_spre_no");
         self.e.iny();
-        self.e.inx();
-        self.e.jmp("rt_cpre_lp");
-        self.e.label("rt_cpre_yes");
+        self.e.jmp("rt_spre_lp");
+        self.e.label("rt_spre_yes");
         self.e.lda_imm(1);
         self.e.rts();
-        self.e.label("rt_cpre_no");
+        self.e.label("rt_spre_no");
         self.e.lda_imm(0);
         self.e.rts();
-
-        // rt_spawn_task(ARG0=pid [2|3], ARG1=kind [0=counter, 1=beeper])
-        self.e.label("rt_spawn_task");
-        self.e.lda_imm(1);
-        self.e.sta_zp(ZP_SCHED_LOCK);
-        self.e.lda_zp(ZP_ARG0);
-        self.e.cmp_imm(2);
-        self.e.beq("rt_sp_pid2");
-        self.e.lda_imm(0x3F);
-        self.e.sta_zp(ZP_TMP0); // stack top for PID 3
-        self.e.jmp("rt_sp_kind");
-        self.e.label("rt_sp_pid2");
-        self.e.lda_imm(0x7F);
-        self.e.sta_zp(ZP_TMP0); // stack top for PID 2
-        self.e.label("rt_sp_kind");
-        self.e.lda_zp(ZP_ARG1);
-        self.e.bne("rt_sp_beeper");
-        self.e.lda_lo("fn_task_counter");
-        self.e.sta_zp(ZP_SCR_LO);
-        self.e.lda_hi("fn_task_counter");
-        self.e.sta_zp(ZP_SCR_HI);
-        self.e.lda_lo("rt_name_counter");
-        self.e.sta_zp(ZP_PTR_LO);
-        self.e.lda_hi("rt_name_counter");
-        self.e.sta_zp(ZP_PTR_HI);
-        self.e.jmp("rt_sp_build");
-        self.e.label("rt_sp_beeper");
-        self.e.lda_lo("fn_task_beeper");
-        self.e.sta_zp(ZP_SCR_LO);
-        self.e.lda_hi("fn_task_beeper");
-        self.e.sta_zp(ZP_SCR_HI);
-        self.e.lda_lo("rt_name_beeper");
-        self.e.sta_zp(ZP_PTR_LO);
-        self.e.lda_hi("rt_name_beeper");
-        self.e.sta_zp(ZP_PTR_HI);
-
-        self.e.label("rt_sp_build");
-        self.e.ldx_zp(ZP_TMP0);
-        self.e.lda_zp(ZP_SCR_HI);
-        self.e.sta_abx(0x0100);
-        self.e.dex();
-        self.e.lda_zp(ZP_SCR_LO);
-        self.e.sta_abx(0x0100);
-        self.e.dex();
-        self.e.lda_imm(0x20); // P
-        self.e.sta_abx(0x0100);
-        self.e.dex();
-        // 13 zero bytes: A, X, Y + 10 scratch ZP bytes
-        self.e.ldy_imm(13);
-        self.e.lda_imm(0);
-        self.e.label("rt_sp_zero");
-        self.e.sta_abx(0x0100);
-        self.e.dex();
-        self.e.dey();
-        self.e.bne("rt_sp_zero");
-        self.e.stx_zp(ZP_TMP1); // saved_sp = stack_top - 16
-
-        // Fill PCB[pid]
-        self.e.lda_zp(ZP_ARG0);
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.tax();
-        self.e.lda_zp(ZP_TMP1);
-        self.e.sta_abx(PCB_BASE + 1);
-        self.e.lda_imm(0);
-        self.e.sta_abx(PCB_BASE + 2);
-        self.e.sta_abx(PCB_BASE + 3);
-        self.e.ldy_imm(0);
-        self.e.label("rt_sp_nm");
-        self.e.lda_izy(ZP_PTR_LO);
-        self.e.sta_abx(PCB_BASE + 4);
-        self.e.inx();
-        self.e.iny();
-        self.e.cpy_imm(8);
-        self.e.bne("rt_sp_nm");
-
-        self.e.lda_zp(ZP_ARG0);
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.asl_a();
-        self.e.tax();
-        self.e.lda_imm(1); // READY
-        self.e.sta_abx(PCB_BASE);
-        self.e.lda_imm(0);
-        self.e.sta_zp(ZP_SCHED_LOCK);
-        self.e.rts();
-
-        self.e.label("rt_name_counter");
-        self.e.db(b"counter ");
-        self.e.label("rt_name_beeper");
-        self.e.db(b"beeper  ");
         self.e.blank();
         Ok(())
-    }
-
-    fn emit_init_os_task(&mut self, pid: u8, stack_top: u8, entry_lbl: &str, name: &[u8; 8]) {
-        let pcb = PCB_BASE + (pid as u16) * 16;
-        self.e.lda_hi(entry_lbl);
-        self.e.sta_abs(0x0100 + stack_top as u16);
-        self.e.lda_lo(entry_lbl);
-        self.e.sta_abs(0x0100 + (stack_top - 1) as u16);
-        self.e.lda_imm(0x20); // P
-        self.e.sta_abs(0x0100 + (stack_top - 2) as u16);
-        self.e.lda_imm(0x00);
-        for off in 3u8..=15u8 {
-            self.e.sta_abs(0x0100 + (stack_top - off) as u16);
-        }
-        self.e.lda_imm(stack_top - 16);
-        self.e.sta_abs(pcb + 1);
-        for (i, &ch) in name.iter().enumerate() {
-            self.e.lda_imm(ch);
-            self.e.sta_abs(pcb + 4 + i as u16);
-        }
-        self.e.lda_imm(1);
-        self.e.sta_abs(pcb);
     }
 
     fn compile_function(&mut self, f: &FnDef) -> Result<(), String> {
@@ -1962,44 +1733,55 @@ impl Codegen {
                 self.e.sta_zp(ZP_PTR_HI);
                 self.e.jsr("rt_puts");
             }
-            "cmd_eq" => {
+            "fn_lo" | "fn_hi" => {
                 if args.len() != 1 {
-                    return Err("`cmd_eq(\"cmd\")` expects 1 string literal argument".to_string());
+                    return Err(format!("`{}(func)` expects 1 function identifier", name));
                 }
-                let text = match &args[0] {
-                    Expr::StringLit(s) => s.clone(),
-                    _ => return Err("Argument to `cmd_eq` must be a string literal".to_string()),
+                let target_fn = match &args[0] {
+                    Expr::Ident(s) => s.clone(),
+                    _ => return Err(format!("Argument to `{}` must be a function name", name)),
                 };
-                let str_lbl = self.fresh_label("str");
-                self.string_pool.push((str_lbl.clone(), text));
-                self.e.lda_lo(&str_lbl);
-                self.e.sta_zp(ZP_PTR_LO);
-                self.e.lda_hi(&str_lbl);
-                self.e.sta_zp(ZP_PTR_HI);
-                self.e.jsr("rt_cmd_eq");
-            }
-            "cmd_prefix" => {
-                if args.len() != 1 {
-                    return Err("`cmd_prefix(\"cmd \")` expects 1 string literal argument".to_string());
+                if !self.fn_params.contains_key(&target_fn) {
+                    return Err(format!("Undefined function '{}' in `{}`", target_fn, name));
                 }
-                let text = match &args[0] {
-                    Expr::StringLit(s) => s.clone(),
-                    _ => return Err("Argument to `cmd_prefix` must be a string literal".to_string()),
-                };
-                let str_lbl = self.fresh_label("str");
-                self.string_pool.push((str_lbl.clone(), text));
-                self.e.lda_lo(&str_lbl);
-                self.e.sta_zp(ZP_PTR_LO);
-                self.e.lda_hi(&str_lbl);
-                self.e.sta_zp(ZP_PTR_HI);
-                self.e.jsr("rt_cmd_prefix");
+                let lbl = format!("fn_{}", target_fn);
+                if name == "fn_lo" {
+                    self.e.lda_lo(&lbl);
+                } else {
+                    self.e.lda_hi(&lbl);
+                }
             }
-            "spawn_task" => {
+            "str_eq" | "str_prefix" => {
                 if args.len() != 2 {
-                    return Err("`spawn_task(pid, kind)` expects 2 arguments".to_string());
+                    return Err(format!("`{}(buf, \"lit\")` expects 2 arguments", name));
                 }
-                self.eval_args_to_zp(args, &[ZP_ARG0, ZP_ARG1])?;
-                self.e.jsr("rt_spawn_task");
+                let arr_name = match &args[0] {
+                    Expr::Ident(s) => s.clone(),
+                    _ => return Err(format!("1st argument to `{}` must be an array name", name)),
+                };
+                let &(base, _) = self
+                    .global_arrays
+                    .get(&arr_name)
+                    .ok_or_else(|| format!("Undefined array '{}' in `{}`", arr_name, name))?;
+                let text = match &args[1] {
+                    Expr::StringLit(s) => s.clone(),
+                    _ => return Err(format!("2nd argument to `{}` must be a string literal", name)),
+                };
+                let str_lbl = self.fresh_label("str");
+                self.string_pool.push((str_lbl.clone(), text));
+                self.e.lda_imm((base & 0xFF) as u8);
+                self.e.sta_zp(ZP_SCR_LO);
+                self.e.lda_imm((base >> 8) as u8);
+                self.e.sta_zp(ZP_SCR_HI);
+                self.e.lda_lo(&str_lbl);
+                self.e.sta_zp(ZP_PTR_LO);
+                self.e.lda_hi(&str_lbl);
+                self.e.sta_zp(ZP_PTR_HI);
+                if name == "str_eq" {
+                    self.e.jsr("rt_str_eq");
+                } else {
+                    self.e.jsr("rt_str_prefix");
+                }
             }
             "sched_lock" => {
                 if args.len() != 1 {

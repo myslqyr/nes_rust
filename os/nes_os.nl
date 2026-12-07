@@ -1,20 +1,137 @@
 // =============================================================================
-// NES-OS v0.2 — Written in NesLang (.nl)
+// NES-OS v0.3 — 100% Self-Contained OS Written in NesLang (.nl)
 // Compiles via `nesc --os os/nes_os.nl` to 6502 assembly + iNES 1.0 OS ROM!
+//
+// Compiler stub only provides bare-metal hardware reset + NMI context switch ABI.
+// All OS policies live right here: PCB init, process creation, uptime clock,
+// blinking cursor UI, Round-Robin scheduler, terminal driver, and Shell!
 // =============================================================================
 
 palette BG0 = [0x0F, 0x2A, 0x11, 0x30]; // Retro phosphor green terminal
 palette SP0 = [0x0F, 0x2A, 0x1A, 0x30]; // Blinking block cursor
 
-// Kernel zero-page variables shared with the 60Hz NMI microkernel stub
-let up_secs: u8 at 0x02;
-let up_mins: u8 at 0x03;
-let cur_x: u8 at 0x06;
-let cur_y: u8 at 0x07;
+// OS kernel state (pure NesLang globals — compiler knows nothing about them!)
+let up_frames: u8 = 0;
+let up_secs: u8 = 0;
+let up_mins: u8 = 0;
+let nmi_cnt: u8 = 0;
+let cur_x: u8 = 0;
+let cur_y: u8 = 1;
 
-// Fixed-address OS tables
-let cmd_buf: [u8; 32] at 0x0340;
+// OS tables (only `pcb at 0x6000` is shared with the NMI stack-switch ABI)
+let cmd_buf: [u8; 32];
 let pcb: [u8; 64] at 0x6000;
+
+// =============================================================================
+// 0. Kernel Boot, Process Creation & 60Hz Preemptive Scheduler
+// =============================================================================
+
+fn set_pcb_name(pid: u8, c0: u8, c1: u8, c2: u8, c3: u8, c4: u8, c5: u8, c6: u8, c7: u8) {
+    let b: u8 = (pid << 4) + 4;
+    pcb[b] = c0;
+    pcb[b + 1] = c1;
+    pcb[b + 2] = c2;
+    pcb[b + 3] = c3;
+    pcb[b + 4] = c4;
+    pcb[b + 5] = c5;
+    pcb[b + 6] = c6;
+    pcb[b + 7] = c7;
+}
+
+// Build a 16-byte 6502 NMI interrupt frame on the target PID's 64-byte stack slice
+// so the next NMI context switch can RTI directly into (entry_hi:entry_lo).
+fn init_task(pid: u8, stack_top: u8, entry_hi: u8, entry_lo: u8) {
+    poke(0x01, stack_top, entry_hi);
+    poke(0x01, stack_top - 1, entry_lo);
+    poke(0x01, stack_top - 2, 0x20); // Status P (I=0, U=1)
+    let k: u8 = 3;
+    while k < 16 {
+        poke(0x01, stack_top - k, 0); // A, X, Y + 10 compiler scratch ZP bytes
+        k = k + 1;
+    }
+    let base: u8 = pid << 4;
+    pcb[base + 1] = stack_top - 16; // saved_sp
+    pcb[base + 2] = 0;              // ticks_lo
+    pcb[base + 3] = 0;              // ticks_hi
+    pcb[base] = 1;                  // READY
+}
+
+fn os_init() {
+    // Clear PCB table & demo counter ($6100..$6101)
+    let i: u8 = 0;
+    while i < 64 {
+        pcb[i] = 0;
+        i = i + 1;
+    }
+    poke(0x61, 0x00, 0);
+    poke(0x61, 0x01, 0);
+
+    // Clear Keyboard MMIO queue ($5000) and reset cursor
+    poke(0x50, 0x00, 0);
+    cur_x = 0;
+    cur_y = 1;
+
+    // Register PID 0 (`shell   `) on current stack ($01FF..$01C0)
+    pcb[0] = 1;
+    pcb[1] = 0xFF;
+    set_pcb_name(0, 115, 104, 101, 108, 108, 32, 32, 32); // "shell   "
+
+    // Register PID 1 (`clockd  `) on stack slice ($01BF..$0180)
+    set_pcb_name(1, 99, 108, 111, 99, 107, 100, 32, 32); // "clockd  "
+    init_task(1, 0xBF, fn_hi(task_clockd), fn_lo(task_clockd));
+
+    // Unlock 60Hz preemptive multitasking!
+    sched_lock(0);
+}
+
+// Called once per frame (60Hz) by the bare-metal NMI context-switch stub.
+// Owns: uptime clock, blinking Sprite 0 cursor, tick accounting, and scheduling policy!
+fn schedule(cur: u8) {
+    // 1. Update OS uptime clock (60 fps -> secs -> mins)
+    nmi_cnt = nmi_cnt + 1;
+    up_frames = up_frames + 1;
+    if up_frames >= 60 {
+        up_frames = 0;
+        up_secs = up_secs + 1;
+        if up_secs >= 60 {
+            up_secs = 0;
+            up_mins = up_mins + 1;
+            if up_mins >= 100 {
+                up_mins = 0;
+            }
+        }
+    }
+
+    // 2. Update blinking block cursor (Sprite 0 in OAM shadow $0200..$0203)
+    if (nmi_cnt & 0x10) == 0 {
+        poke(0x02, 0x00, (cur_y << 3) - 1);
+        poke(0x02, 0x01, 0x7F);
+        poke(0x02, 0x02, 0x00);
+        poke(0x02, 0x03, cur_x << 3);
+    } else {
+        poke(0x02, 0x00, 0xFF);
+    }
+
+    // 3. Increment 16-bit CPU tick counter for current process
+    let base: u8 = cur << 4;
+    let tlo: u8 = pcb[base + 2] + 1;
+    pcb[base + 2] = tlo;
+    if tlo == 0 {
+        pcb[base + 3] = pcb[base + 3] + 1;
+    }
+
+    // 4. Round-Robin policy: pick next READY process in PID 0..3
+    let next: u8 = cur;
+    let tries: u8 = 0;
+    while tries < 4 {
+        next = (next + 1) & 3;
+        if pcb[next << 4] == 1 {
+            return next;
+        }
+        tries = tries + 1;
+    }
+    return 0;
+}
 
 // =============================================================================
 // 1. Terminal Console Driver (32x30 via PRG-RAM Screen Mirror)
@@ -307,10 +424,13 @@ fn do_ps() {
 
 fn do_spawn(off: u8) {
     let free_pid: u8 = 0;
+    let stack_top: u8 = 0;
     if pcb[32] == 0 {
         free_pid = 2;
+        stack_top = 0x7F;
     } else if pcb[48] == 0 {
         free_pid = 3;
+        stack_top = 0x3F;
     } else {
         puts("Max 4 6502 procs reached.\n");
         return;
@@ -318,12 +438,18 @@ fn do_spawn(off: u8) {
 
     let first: u8 = cmd_buf[off];
     if first == 99 { // 'c' -> counter
-        spawn_task(free_pid, 0);
+        sched_lock(1);
+        set_pcb_name(free_pid, 99, 111, 117, 110, 116, 101, 114, 32); // "counter "
+        init_task(free_pid, stack_top, fn_hi(task_counter), fn_lo(task_counter));
+        sched_lock(0);
         puts("Spawned PID ");
         putc(48 + free_pid);
         newline();
     } else if first == 98 { // 'b' -> beeper
-        spawn_task(free_pid, 1);
+        sched_lock(1);
+        set_pcb_name(free_pid, 98, 101, 101, 112, 101, 114, 32, 32); // "beeper  "
+        init_task(free_pid, stack_top, fn_hi(task_beeper), fn_lo(task_beeper));
+        sched_lock(0);
         puts("Spawned PID ");
         putc(48 + free_pid);
         newline();
@@ -381,6 +507,7 @@ fn do_mem(off: u8) {
 // =============================================================================
 
 fn main() {
+    os_init();
     puts("NES-OS v0.1 (NesLang Kernel)\nType 'help' for commands.\n");
 
     while 1 {
@@ -419,32 +546,32 @@ fn main() {
             continue;
         }
 
-        if cmd_eq("help") {
+        if str_eq(cmd_buf, "help") {
             do_help();
-        } else if cmd_eq("clear") {
+        } else if str_eq(cmd_buf, "clear") {
             clear_console();
-        } else if cmd_eq("ls") {
+        } else if str_eq(cmd_buf, "ls") {
             do_ls();
-        } else if cmd_eq("ps") {
+        } else if str_eq(cmd_buf, "ps") {
             do_ps();
-        } else if cmd_eq("beep") {
+        } else if str_eq(cmd_buf, "beep") {
             beep(0xC0, 5);
             puts("OK\n");
-        } else if cmd_eq("reboot") {
+        } else if str_eq(cmd_buf, "reboot") {
             reboot();
-        } else if cmd_prefix("run ") {
+        } else if str_prefix(cmd_buf, "run ") {
             do_run(4);
-        } else if cmd_prefix("cat ") {
+        } else if str_prefix(cmd_buf, "cat ") {
             do_cat(4);
-        } else if cmd_prefix("write ") {
+        } else if str_prefix(cmd_buf, "write ") {
             do_write(6);
-        } else if cmd_prefix("spawn ") {
+        } else if str_prefix(cmd_buf, "spawn ") {
             do_spawn(6);
-        } else if cmd_prefix("kill ") {
+        } else if str_prefix(cmd_buf, "kill ") {
             do_kill(5);
-        } else if cmd_prefix("fg ") {
+        } else if str_prefix(cmd_buf, "fg ") {
             do_fg(3);
-        } else if cmd_prefix("mem ") {
+        } else if str_prefix(cmd_buf, "mem ") {
             do_mem(4);
         } else {
             puts("Unknown cmd. Try 'help'.\n");

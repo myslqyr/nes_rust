@@ -2,7 +2,7 @@
 .org $C000
 
 ; ==============================================
-;   NES-OS Microkernel Stub (RESET + 60Hz NMI)
+;   Bare-Metal 6502 OS Stub (RESET + NMI ABI)
 ; ==============================================
 rt_reset:
     SEI
@@ -25,15 +25,6 @@ rt_clr_zp:
     STA $00,X
     INX
     BNE rt_clr_zp
-    LDX #$00
-    LDA #$00
-rt_clr_pcb:
-    STA $6000,X
-    INX
-    CPX #$40
-    BNE rt_clr_pcb
-    STA $6100
-    STA $6101
     LDX #$00
     LDA #$FF
 rt_clr_oam:
@@ -137,71 +128,20 @@ rt_clr_attr:
     DEX
     BNE rt_clr_attr
     JSR rt_clear_screen
-    LDA #$01
-    STA $6000
-    LDA #$FF
-    STA $6001
-    LDA #$73
-    STA $6004
-    LDA #$68
-    STA $6005
-    LDA #$65
-    STA $6006
-    LDA #$6C
-    STA $6007
-    LDA #$6C
-    STA $6008
-    LDA #$20
-    STA $6009
-    LDA #$20
-    STA $600A
-    LDA #$20
-    STA $600B
-    LDA #>fn_task_clockd
-    STA $01BF
-    LDA #<fn_task_clockd
-    STA $01BE
-    LDA #$20
-    STA $01BD
     LDA #$00
-    STA $01BC
-    STA $01BB
-    STA $01BA
-    STA $01B9
-    STA $01B8
-    STA $01B7
-    STA $01B6
-    STA $01B5
-    STA $01B4
-    STA $01B3
-    STA $01B2
-    STA $01B1
-    STA $01B0
-    LDA #$AF
-    STA $6011
-    LDA #$63
-    STA $6014
-    LDA #$6C
-    STA $6015
-    LDA #$6F
-    STA $6016
-    LDA #$63
-    STA $6017
-    LDA #$6B
-    STA $6018
-    LDA #$64
-    STA $6019
-    LDA #$20
-    STA $601A
-    LDA #$20
-    STA $601B
-    LDA #$01
-    STA $6010
+    STA $20
     LDA #$00
-    STA $06
-    STA $5000
+    STA $21
+    LDA #$00
+    STA $22
+    LDA #$00
+    STA $23
+    LDA #$00
+    STA $24
     LDA #$01
-    STA $07
+    STA $25
+    LDA #$01
+    STA $0B
     BIT $2002
     LDA #$00
     STA $2005
@@ -239,26 +179,6 @@ rt_nmi:
     PHA
     LDA $15
     PHA
-    INC $09
-    INC $01
-    LDA $01
-    CMP #$3C
-    BCC rt_os_clk_done
-    LDA #$00
-    STA $01
-    INC $02
-    LDA $02
-    CMP #$3C
-    BCC rt_os_clk_done
-    LDA #$00
-    STA $02
-    INC $03
-    LDA $03
-    CMP #$64
-    BCC rt_os_clk_done
-    LDA #$00
-    STA $03
-rt_os_clk_done:
     LDA #$00
     STA $08
     LDX #$00
@@ -296,44 +216,9 @@ rt_nmi_flush_done:
     LDA #$00
     STA $2005
     STA $2005
-    LDA $09
-    AND #$10
-    BNE rt_os_cur_hide
-    LDA $07
-    ASL A
-    ASL A
-    ASL A
-    SEC
-    SBC #$01
-    STA $0200
-    LDA #$7F
-    STA $0201
-    LDA #$00
-    STA $0202
-    LDA $06
-    ASL A
-    ASL A
-    ASL A
-    STA $0203
-    JMP rt_os_oam_dma
-rt_os_cur_hide:
-    LDA #$FF
-    STA $0200
-rt_os_oam_dma:
-    LDA #$00
     STA $2003
     LDA #$02
     STA $4014
-    LDA $00
-    ASL A
-    ASL A
-    ASL A
-    ASL A
-    TAX
-    INC $6002,X
-    BNE rt_os_tick_done
-    INC $6003,X
-rt_os_tick_done:
     LDA $0B
     BNE rt_os_nmi_exit
     TSX
@@ -347,29 +232,15 @@ rt_os_tick_done:
     LDA $0A
     STA $6001,X
     LDA $00
-    STA $0A
-    LDY #$04
-rt_sched_lp:
-    INC $0A
-    LDA $0A
+    STA $33
+    JSR fn_schedule
     AND #$03
-    STA $0A
+    STA $00
     ASL A
     ASL A
     ASL A
     ASL A
     TAX
-    LDA $6000,X
-    CMP #$01
-    BEQ rt_sched_found
-    DEY
-    BNE rt_sched_lp
-    LDA #$00
-    STA $0A
-    LDX #$00
-rt_sched_found:
-    LDA $0A
-    STA $00
     LDA $6001,X
     TAX
     TXS
@@ -564,7 +435,7 @@ rt_puts:
     LDY #$00
     LDA ($12),Y
     BEQ rt_puts_done
-    STA $20
+    STA $34
     LDA $12
     PHA
     LDA $13
@@ -580,128 +451,912 @@ rt_puts:
     JMP rt_puts
 rt_puts_done:
     RTS
-rt_cmd_eq:
+rt_str_eq:
     LDY #$00
-    LDX #$00
-rt_ceq_lp:
+rt_seq_lp:
     LDA ($12),Y
-    BEQ rt_ceq_end
-    CMP $0340,X
-    BNE rt_ceq_no
+    BEQ rt_seq_end
+    STA $0D
+    LDA ($14),Y
+    CMP $0D
+    BNE rt_seq_no
     INY
-    INX
-    JMP rt_ceq_lp
-rt_ceq_end:
-    LDA $0340,X
-    BNE rt_ceq_no
+    JMP rt_seq_lp
+rt_seq_end:
+    LDA ($14),Y
+    BNE rt_seq_no
     LDA #$01
     RTS
-rt_ceq_no:
+rt_seq_no:
     LDA #$00
     RTS
-rt_cmd_prefix:
+rt_str_prefix:
     LDY #$00
-    LDX #$00
-rt_cpre_lp:
+rt_spre_lp:
     LDA ($12),Y
-    BEQ rt_cpre_yes
-    CMP $0340,X
-    BNE rt_cpre_no
+    BEQ rt_spre_yes
+    STA $0D
+    LDA ($14),Y
+    CMP $0D
+    BNE rt_spre_no
     INY
-    INX
-    JMP rt_cpre_lp
-rt_cpre_yes:
+    JMP rt_spre_lp
+rt_spre_yes:
     LDA #$01
     RTS
-rt_cpre_no:
+rt_spre_no:
     LDA #$00
     RTS
-rt_spawn_task:
+
+; === Function: set_pcb_name ===
+fn_set_pcb_name:
+    LDA $26
+    PHA
+    LDA #$04
+    STA $0C
+    PLA
+    LDX $0C
+    BEQ _shl_dn_1
+_shl_lp_0:
+    ASL A
+    DEX
+    BNE _shl_lp_0
+_shl_dn_1:
+    PHA
+    LDA #$04
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    STA $42
+    LDA $42
+    PHA
+    LDA $27
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $42
+    PHA
     LDA #$01
-    STA $0B
-    LDA $0F
-    CMP #$02
-    BEQ rt_sp_pid2
-    LDA #$3F
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA $28
     STA $0D
-    JMP rt_sp_kind
-rt_sp_pid2:
-    LDA #$7F
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $42
+    PHA
+    LDA #$02
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA $29
     STA $0D
-rt_sp_kind:
-    LDA $10
-    BNE rt_sp_beeper
-    LDA #<fn_task_counter
-    STA $14
-    LDA #>fn_task_counter
-    STA $15
-    LDA #<rt_name_counter
-    STA $12
-    LDA #>rt_name_counter
-    STA $13
-    JMP rt_sp_build
-rt_sp_beeper:
-    LDA #<fn_task_beeper
-    STA $14
-    LDA #>fn_task_beeper
-    STA $15
-    LDA #<rt_name_beeper
-    STA $12
-    LDA #>rt_name_beeper
-    STA $13
-rt_sp_build:
-    LDX $0D
-    LDA $15
-    STA $0100,X
-    DEX
-    LDA $14
-    STA $0100,X
-    DEX
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $42
+    PHA
+    LDA #$03
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA $2A
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $42
+    PHA
+    LDA #$04
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA $2B
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $42
+    PHA
+    LDA #$05
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA $2C
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $42
+    PHA
+    LDA #$06
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA $2D
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $42
+    PHA
+    LDA #$07
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA $2E
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    RTS
+
+; === Function: init_task ===
+fn_init_task:
+    LDA #$01
+    PHA
+    LDA $30
+    PHA
+    LDA $31
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+    LDA #$01
+    PHA
+    LDA $30
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    SEC
+    SBC $0C
+    PHA
+    LDA $32
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+    LDA #$01
+    PHA
+    LDA $30
+    PHA
+    LDA #$02
+    STA $0C
+    PLA
+    SEC
+    SBC $0C
+    PHA
     LDA #$20
-    STA $0100,X
-    DEX
-    LDY #$0D
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+    LDA #$03
+    STA $43
+_while_start_2:
+    LDA $43
+    PHA
+    LDA #$10
+    STA $0C
+    PLA
+    CMP $0C
+    BCC _lt_t_5
     LDA #$00
-rt_sp_zero:
-    STA $0100,X
-    DEX
-    DEY
-    BNE rt_sp_zero
-    STX $0E
-    LDA $0F
-    ASL A
-    ASL A
-    ASL A
-    ASL A
-    TAX
-    LDA $0E
-    STA $6001,X
-    LDA #$00
-    STA $6002,X
-    STA $6003,X
-    LDY #$00
-rt_sp_nm:
-    LDA ($12),Y
-    STA $6004,X
-    INX
-    INY
-    CPY #$08
-    BNE rt_sp_nm
-    LDA $0F
-    ASL A
-    ASL A
-    ASL A
-    ASL A
-    TAX
+    JMP _lt_d_6
+_lt_t_5:
     LDA #$01
+_lt_d_6:
+    CMP #$00
+    BNE _while_body_4
+    JMP _while_end_3
+_while_body_4:
+    LDA #$01
+    PHA
+    LDA $30
+    PHA
+    LDA $43
+    STA $0C
+    PLA
+    SEC
+    SBC $0C
+    PHA
+    LDA #$00
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+    LDA $43
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    STA $43
+    JMP _while_start_2
+_while_end_3:
+    LDA $2F
+    PHA
+    LDA #$04
+    STA $0C
+    PLA
+    LDX $0C
+    BEQ _shl_dn_8
+_shl_lp_7:
+    ASL A
+    DEX
+    BNE _shl_lp_7
+_shl_dn_8:
+    STA $44
+    LDA $44
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA $30
+    PHA
+    LDA #$10
+    STA $0C
+    PLA
+    SEC
+    SBC $0C
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $44
+    PHA
+    LDA #$02
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA #$00
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $44
+    PHA
+    LDA #$03
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA #$00
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $44
+    PHA
+    LDA #$01
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    RTS
+
+; === Function: os_init ===
+fn_os_init:
+    LDA #$00
+    STA $45
+_while_start_9:
+    LDA $45
+    PHA
+    LDA #$40
+    STA $0C
+    PLA
+    CMP $0C
+    BCC _lt_t_12
+    LDA #$00
+    JMP _lt_d_13
+_lt_t_12:
+    LDA #$01
+_lt_d_13:
+    CMP #$00
+    BNE _while_body_11
+    JMP _while_end_10
+_while_body_11:
+    LDA $45
+    PHA
+    LDA #$00
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $45
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    STA $45
+    JMP _while_start_9
+_while_end_10:
+    LDA #$61
+    PHA
+    LDA #$00
+    PHA
+    LDA #$00
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+    LDA #$61
+    PHA
+    LDA #$01
+    PHA
+    LDA #$00
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+    LDA #$50
+    PHA
+    LDA #$00
+    PHA
+    LDA #$00
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+    LDA #$00
+    STA $24
+    LDA #$01
+    STA $25
+    LDA #$00
+    PHA
+    LDA #$01
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA #$01
+    PHA
+    LDA #$FF
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
     STA $6000,X
     LDA #$00
+    PHA
+    LDA #$73
+    PHA
+    LDA #$68
+    PHA
+    LDA #$65
+    PHA
+    LDA #$6C
+    PHA
+    LDA #$6C
+    PHA
+    LDA #$20
+    PHA
+    LDA #$20
+    PHA
+    LDA #$20
+    PHA
+    PLA
+    STA $2E
+    PLA
+    STA $2D
+    PLA
+    STA $2C
+    PLA
+    STA $2B
+    PLA
+    STA $2A
+    PLA
+    STA $29
+    PLA
+    STA $28
+    PLA
+    STA $27
+    PLA
+    STA $26
+    JSR fn_set_pcb_name
+    LDA #$01
+    PHA
+    LDA #$63
+    PHA
+    LDA #$6C
+    PHA
+    LDA #$6F
+    PHA
+    LDA #$63
+    PHA
+    LDA #$6B
+    PHA
+    LDA #$64
+    PHA
+    LDA #$20
+    PHA
+    LDA #$20
+    PHA
+    PLA
+    STA $2E
+    PLA
+    STA $2D
+    PLA
+    STA $2C
+    PLA
+    STA $2B
+    PLA
+    STA $2A
+    PLA
+    STA $29
+    PLA
+    STA $28
+    PLA
+    STA $27
+    PLA
+    STA $26
+    JSR fn_set_pcb_name
+    LDA #$01
+    PHA
+    LDA #$BF
+    PHA
+    LDA #>fn_task_clockd
+    PHA
+    LDA #<fn_task_clockd
+    PHA
+    PLA
+    STA $32
+    PLA
+    STA $31
+    PLA
+    STA $30
+    PLA
+    STA $2F
+    JSR fn_init_task
+    LDA #$00
     STA $0B
     RTS
-rt_name_counter:
-    .db $63, $6F, $75, $6E, $74, $65, $72, $20
-rt_name_beeper:
-    .db $62, $65, $65, $70, $65, $72, $20, $20
+
+; === Function: schedule ===
+fn_schedule:
+    LDA $23
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    STA $23
+    LDA $20
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    STA $20
+    LDA $20
+    PHA
+    LDA #$3C
+    STA $0C
+    PLA
+    CMP $0C
+    BCS _ge_t_16
+    LDA #$00
+    JMP _ge_d_17
+_ge_t_16:
+    LDA #$01
+_ge_d_17:
+    CMP #$00
+    BNE _if_skip_18
+    JMP _endif_15
+_if_skip_18:
+    LDA #$00
+    STA $20
+    LDA $21
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    STA $21
+    LDA $21
+    PHA
+    LDA #$3C
+    STA $0C
+    PLA
+    CMP $0C
+    BCS _ge_t_21
+    LDA #$00
+    JMP _ge_d_22
+_ge_t_21:
+    LDA #$01
+_ge_d_22:
+    CMP #$00
+    BNE _if_skip_23
+    JMP _endif_20
+_if_skip_23:
+    LDA #$00
+    STA $21
+    LDA $22
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    STA $22
+    LDA $22
+    PHA
+    LDA #$64
+    STA $0C
+    PLA
+    CMP $0C
+    BCS _ge_t_26
+    LDA #$00
+    JMP _ge_d_27
+_ge_t_26:
+    LDA #$01
+_ge_d_27:
+    CMP #$00
+    BNE _if_skip_28
+    JMP _endif_25
+_if_skip_28:
+    LDA #$00
+    STA $22
+_endif_25:
+_endif_20:
+_endif_15:
+    LDA $23
+    PHA
+    LDA #$10
+    STA $0C
+    PLA
+    AND $0C
+    PHA
+    LDA #$00
+    STA $0C
+    PLA
+    CMP $0C
+    BEQ _cmp_t_31
+    LDA #$00
+    JMP _cmp_d_32
+_cmp_t_31:
+    LDA #$01
+_cmp_d_32:
+    CMP #$00
+    BNE _if_skip_33
+    JMP _else_29
+_if_skip_33:
+    LDA #$02
+    PHA
+    LDA #$00
+    PHA
+    LDA $25
+    PHA
+    LDA #$03
+    STA $0C
+    PLA
+    LDX $0C
+    BEQ _shl_dn_35
+_shl_lp_34:
+    ASL A
+    DEX
+    BNE _shl_lp_34
+_shl_dn_35:
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    SEC
+    SBC $0C
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+    LDA #$02
+    PHA
+    LDA #$01
+    PHA
+    LDA #$7F
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+    LDA #$02
+    PHA
+    LDA #$02
+    PHA
+    LDA #$00
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+    LDA #$02
+    PHA
+    LDA #$03
+    PHA
+    LDA $24
+    PHA
+    LDA #$03
+    STA $0C
+    PLA
+    LDX $0C
+    BEQ _shl_dn_37
+_shl_lp_36:
+    ASL A
+    DEX
+    BNE _shl_lp_36
+_shl_dn_37:
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+    JMP _endif_30
+_else_29:
+    LDA #$02
+    PHA
+    LDA #$00
+    PHA
+    LDA #$FF
+    PHA
+    PLA
+    STA $11
+    PLA
+    STA $10
+    PLA
+    STA $0F
+    JSR rt_poke
+_endif_30:
+    LDA $33
+    PHA
+    LDA #$04
+    STA $0C
+    PLA
+    LDX $0C
+    BEQ _shl_dn_39
+_shl_lp_38:
+    ASL A
+    DEX
+    BNE _shl_lp_38
+_shl_dn_39:
+    STA $46
+    LDA $46
+    PHA
+    LDA #$02
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    TAX
+    LDA $6000,X
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    STA $47
+    LDA $46
+    PHA
+    LDA #$02
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA $47
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+    LDA $47
+    PHA
+    LDA #$00
+    STA $0C
+    PLA
+    CMP $0C
+    BEQ _cmp_t_42
+    LDA #$00
+    JMP _cmp_d_43
+_cmp_t_42:
+    LDA #$01
+_cmp_d_43:
+    CMP #$00
+    BNE _if_skip_44
+    JMP _endif_41
+_if_skip_44:
+    LDA $46
+    PHA
+    LDA #$03
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA $46
+    PHA
+    LDA #$03
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    TAX
+    LDA $6000,X
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    STA $0D
+    PLA
+    TAX
+    LDA $0D
+    STA $6000,X
+_endif_41:
+    LDA $33
+    STA $48
+    LDA #$00
+    STA $49
+_while_start_45:
+    LDA $49
+    PHA
+    LDA #$04
+    STA $0C
+    PLA
+    CMP $0C
+    BCC _lt_t_48
+    LDA #$00
+    JMP _lt_d_49
+_lt_t_48:
+    LDA #$01
+_lt_d_49:
+    CMP #$00
+    BNE _while_body_47
+    JMP _while_end_46
+_while_body_47:
+    LDA $48
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    PHA
+    LDA #$03
+    STA $0C
+    PLA
+    AND $0C
+    STA $48
+    LDA $48
+    PHA
+    LDA #$04
+    STA $0C
+    PLA
+    LDX $0C
+    BEQ _shl_dn_53
+_shl_lp_52:
+    ASL A
+    DEX
+    BNE _shl_lp_52
+_shl_dn_53:
+    TAX
+    LDA $6000,X
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CMP $0C
+    BEQ _cmp_t_54
+    LDA #$00
+    JMP _cmp_d_55
+_cmp_t_54:
+    LDA #$01
+_cmp_d_55:
+    CMP #$00
+    BNE _if_skip_56
+    JMP _endif_51
+_if_skip_56:
+    LDA $48
+    RTS
+_endif_51:
+    LDA $49
+    PHA
+    LDA #$01
+    STA $0C
+    PLA
+    CLC
+    ADC $0C
+    STA $49
+    JMP _while_start_45
+_while_end_46:
+    LDA #$00
+    RTS
+    RTS
 
 ; === Function: scroll_up ===
 fn_scroll_up:
@@ -711,81 +1366,81 @@ fn_scroll_up:
 ; === Function: newline ===
 fn_newline:
     LDA #$00
-    STA $06
-    LDA $07
+    STA $24
+    LDA $25
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $07
-    LDA $07
+    STA $25
+    LDA $25
     PHA
     LDA #$1E
     STA $0C
     PLA
     CMP $0C
-    BCS _ge_t_2
+    BCS _ge_t_59
     LDA #$00
-    JMP _ge_d_3
-_ge_t_2:
+    JMP _ge_d_60
+_ge_t_59:
     LDA #$01
-_ge_d_3:
+_ge_d_60:
     CMP #$00
-    BNE _if_skip_4
-    JMP _endif_1
-_if_skip_4:
+    BNE _if_skip_61
+    JMP _endif_58
+_if_skip_61:
     LDA #$1D
-    STA $07
+    STA $25
     JSR fn_scroll_up
-_endif_1:
+_endif_58:
     RTS
 
 ; === Function: putc ===
 fn_putc:
-    LDA $20
+    LDA $34
     PHA
     LDA #$0A
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_7
+    BEQ _cmp_t_64
     LDA #$00
-    JMP _cmp_d_8
-_cmp_t_7:
+    JMP _cmp_d_65
+_cmp_t_64:
     LDA #$01
-_cmp_d_8:
+_cmp_d_65:
     CMP #$00
-    BNE _if_skip_9
-    JMP _endif_6
-_if_skip_9:
+    BNE _if_skip_66
+    JMP _endif_63
+_if_skip_66:
     JSR fn_newline
     RTS
-_endif_6:
-    LDA $20
+_endif_63:
+    LDA $34
     PHA
     LDA #$0D
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_12
+    BEQ _cmp_t_69
     LDA #$00
-    JMP _cmp_d_13
-_cmp_t_12:
+    JMP _cmp_d_70
+_cmp_t_69:
     LDA #$01
-_cmp_d_13:
+_cmp_d_70:
     CMP #$00
-    BNE _if_skip_14
-    JMP _endif_11
-_if_skip_14:
+    BNE _if_skip_71
+    JMP _endif_68
+_if_skip_71:
     RTS
-_endif_11:
-    LDA $06
+_endif_68:
+    LDA $24
     PHA
-    LDA $07
+    LDA $25
     PHA
-    LDA $20
+    LDA $34
     PHA
     PLA
     STA $11
@@ -794,77 +1449,77 @@ _endif_11:
     PLA
     STA $0F
     JSR rt_set_tile
-    LDA $06
+    LDA $24
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $06
-    LDA $06
+    STA $24
+    LDA $24
     PHA
     LDA #$20
     STA $0C
     PLA
     CMP $0C
-    BCS _ge_t_17
+    BCS _ge_t_74
     LDA #$00
-    JMP _ge_d_18
-_ge_t_17:
+    JMP _ge_d_75
+_ge_t_74:
     LDA #$01
-_ge_d_18:
+_ge_d_75:
     CMP #$00
-    BNE _if_skip_19
-    JMP _endif_16
-_if_skip_19:
+    BNE _if_skip_76
+    JMP _endif_73
+_if_skip_76:
     JSR fn_newline
-_endif_16:
+_endif_73:
     RTS
 
 ; === Function: clear_console ===
 fn_clear_console:
     LDA #$01
-    STA $2E
-_while_start_20:
-    LDA $2E
+    STA $4A
+_while_start_77:
+    LDA $4A
     PHA
     LDA #$1E
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_23
+    BCC _lt_t_80
     LDA #$00
-    JMP _lt_d_24
-_lt_t_23:
+    JMP _lt_d_81
+_lt_t_80:
     LDA #$01
-_lt_d_24:
+_lt_d_81:
     CMP #$00
-    BNE _while_body_22
-    JMP _while_end_21
-_while_body_22:
+    BNE _while_body_79
+    JMP _while_end_78
+_while_body_79:
     LDA #$00
-    STA $2F
-_while_start_25:
-    LDA $2F
+    STA $4B
+_while_start_82:
+    LDA $4B
     PHA
     LDA #$20
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_28
+    BCC _lt_t_85
     LDA #$00
-    JMP _lt_d_29
-_lt_t_28:
+    JMP _lt_d_86
+_lt_t_85:
     LDA #$01
-_lt_d_29:
+_lt_d_86:
     CMP #$00
-    BNE _while_body_27
-    JMP _while_end_26
-_while_body_27:
-    LDA $2F
+    BNE _while_body_84
+    JMP _while_end_83
+_while_body_84:
+    LDA $4B
     PHA
-    LDA $2E
+    LDA $4A
     PHA
     LDA #$20
     PHA
@@ -875,103 +1530,103 @@ _while_body_27:
     PLA
     STA $0F
     JSR rt_set_tile
-    LDA $2F
+    LDA $4B
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $2F
-    JMP _while_start_25
-_while_end_26:
-    LDA $2E
+    STA $4B
+    JMP _while_start_82
+_while_end_83:
+    LDA $4A
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $2E
-    JMP _while_start_20
-_while_end_21:
+    STA $4A
+    JMP _while_start_77
+_while_end_78:
     LDA #$00
-    STA $06
+    STA $24
     LDA #$01
-    STA $07
+    STA $25
     RTS
 
 ; === Function: print_nibble ===
 fn_print_nibble:
-    LDA $21
+    LDA $35
     PHA
     LDA #$0F
     STA $0C
     PLA
     AND $0C
-    STA $30
-    LDA $30
+    STA $4C
+    LDA $4C
     PHA
     LDA #$0A
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_32
+    BCC _lt_t_89
     LDA #$00
-    JMP _lt_d_33
-_lt_t_32:
+    JMP _lt_d_90
+_lt_t_89:
     LDA #$01
-_lt_d_33:
+_lt_d_90:
     CMP #$00
-    BNE _if_skip_34
-    JMP _else_30
-_if_skip_34:
+    BNE _if_skip_91
+    JMP _else_87
+_if_skip_91:
     LDA #$30
     PHA
-    LDA $30
+    LDA $4C
     STA $0C
     PLA
     CLC
     ADC $0C
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
-    JMP _endif_31
-_else_30:
+    JMP _endif_88
+_else_87:
     LDA #$37
     PHA
-    LDA $30
+    LDA $4C
     STA $0C
     PLA
     CLC
     ADC $0C
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
-_endif_31:
+_endif_88:
     RTS
 
 ; === Function: print_hex ===
 fn_print_hex:
-    LDA $22
+    LDA $36
     PHA
     LDA #$04
     STA $0C
     PLA
     LDX $0C
-    BEQ _shr_dn_36
-_shr_lp_35:
+    BEQ _shr_dn_93
+_shr_lp_92:
     LSR A
     DEX
-    BNE _shr_lp_35
-_shr_dn_36:
+    BNE _shr_lp_92
+_shr_dn_93:
     PHA
     PLA
-    STA $21
+    STA $35
     JSR fn_print_nibble
-    LDA $22
+    LDA $36
     PHA
     LDA #$0F
     STA $0C
@@ -979,29 +1634,29 @@ _shr_dn_36:
     AND $0C
     PHA
     PLA
-    STA $21
+    STA $35
     JSR fn_print_nibble
     RTS
 
 ; === Function: hex_nibble ===
 fn_hex_nibble:
-    LDA $23
+    LDA $37
     PHA
     LDA #$61
     STA $0C
     PLA
     CMP $0C
-    BCS _ge_t_39
+    BCS _ge_t_96
     LDA #$00
-    JMP _ge_d_40
-_ge_t_39:
+    JMP _ge_d_97
+_ge_t_96:
     LDA #$01
-_ge_d_40:
+_ge_d_97:
     CMP #$00
-    BNE _if_skip_41
-    JMP _endif_38
-_if_skip_41:
-    LDA $23
+    BNE _if_skip_98
+    JMP _endif_95
+_if_skip_98:
+    LDA $37
     PHA
     LDA #$57
     STA $0C
@@ -1009,24 +1664,24 @@ _if_skip_41:
     SEC
     SBC $0C
     RTS
-_endif_38:
-    LDA $23
+_endif_95:
+    LDA $37
     PHA
     LDA #$41
     STA $0C
     PLA
     CMP $0C
-    BCS _ge_t_44
+    BCS _ge_t_101
     LDA #$00
-    JMP _ge_d_45
-_ge_t_44:
+    JMP _ge_d_102
+_ge_t_101:
     LDA #$01
-_ge_d_45:
+_ge_d_102:
     CMP #$00
-    BNE _if_skip_46
-    JMP _endif_43
-_if_skip_46:
-    LDA $23
+    BNE _if_skip_103
+    JMP _endif_100
+_if_skip_103:
+    LDA $37
     PHA
     LDA #$37
     STA $0C
@@ -1034,8 +1689,8 @@ _if_skip_46:
     SEC
     SBC $0C
     RTS
-_endif_43:
-    LDA $23
+_endif_100:
+    LDA $37
     PHA
     LDA #$30
     STA $0C
@@ -1052,15 +1707,15 @@ _endif_43:
 
 ; === Function: parse_hex_byte ===
 fn_parse_hex_byte:
-    LDA $24
+    LDA $38
     TAX
-    LDA $0340,X
+    LDA $0400,X
     PHA
     PLA
-    STA $23
+    STA $37
     JSR fn_hex_nibble
-    STA $31
-    LDA $24
+    STA $4D
+    LDA $38
     PHA
     LDA #$01
     STA $0C
@@ -1068,26 +1723,26 @@ fn_parse_hex_byte:
     CLC
     ADC $0C
     TAX
-    LDA $0340,X
+    LDA $0400,X
     PHA
     PLA
-    STA $23
+    STA $37
     JSR fn_hex_nibble
-    STA $32
-    LDA $31
+    STA $4E
+    LDA $4D
     PHA
     LDA #$04
     STA $0C
     PLA
     LDX $0C
-    BEQ _shl_dn_48
-_shl_lp_47:
+    BEQ _shl_dn_105
+_shl_lp_104:
     ASL A
     DEX
-    BNE _shl_lp_47
-_shl_dn_48:
+    BNE _shl_lp_104
+_shl_dn_105:
     PHA
-    LDA $32
+    LDA $4E
     STA $0C
     PLA
     ORA $0C
@@ -1097,36 +1752,36 @@ _shl_dn_48:
 ; === Function: parse_dec ===
 fn_parse_dec:
     LDA #$00
-    STA $33
-    LDA $25
-    STA $34
-_while_start_49:
+    STA $4F
+    LDA $39
+    STA $50
+_while_start_106:
     LDA #$01
     CMP #$00
-    BNE _while_body_51
-    JMP _while_end_50
-_while_body_51:
-    LDA $34
+    BNE _while_body_108
+    JMP _while_end_107
+_while_body_108:
+    LDA $50
     TAX
-    LDA $0340,X
-    STA $35
-    LDA $35
+    LDA $0400,X
+    STA $51
+    LDA $51
     PHA
     LDA #$30
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_56
+    BCC _lt_t_113
     LDA #$00
-    JMP _lt_d_57
-_lt_t_56:
+    JMP _lt_d_114
+_lt_t_113:
     LDA #$01
-_lt_d_57:
+_lt_d_114:
     CMP #$00
-    BEQ _or_next_58
-    JMP _or_true_54
-_or_next_58:
-    LDA $35
+    BEQ _or_next_115
+    JMP _or_true_111
+_or_next_115:
+    LDA $51
     PHA
     LDA #$39
     STA $0C
@@ -1134,82 +1789,82 @@ _or_next_58:
     STA $0D
     LDA $0C
     CMP $0D
-    BCC _gt_t_59
+    BCC _gt_t_116
     LDA #$00
-    JMP _gt_d_60
-_gt_t_59:
+    JMP _gt_d_117
+_gt_t_116:
     LDA #$01
-_gt_d_60:
+_gt_d_117:
     CMP #$00
-    BEQ _or_f_61
-    JMP _or_true_54
-_or_f_61:
+    BEQ _or_f_118
+    JMP _or_true_111
+_or_f_118:
     LDA #$00
-    JMP _or_done_55
-_or_true_54:
+    JMP _or_done_112
+_or_true_111:
     LDA #$01
-_or_done_55:
+_or_done_112:
     CMP #$00
-    BNE _if_skip_62
-    JMP _endif_53
-_if_skip_62:
-    LDA $33
+    BNE _if_skip_119
+    JMP _endif_110
+_if_skip_119:
+    LDA $4F
     RTS
-_endif_53:
-    LDA $35
+_endif_110:
+    LDA $51
     PHA
     LDA #$30
     STA $0C
     PLA
     SEC
     SBC $0C
-    STA $36
-    LDA $33
+    STA $52
+    LDA $4F
     PHA
     LDA #$01
     STA $0C
     PLA
     LDX $0C
-    BEQ _shl_dn_64
-_shl_lp_63:
+    BEQ _shl_dn_121
+_shl_lp_120:
     ASL A
     DEX
-    BNE _shl_lp_63
-_shl_dn_64:
+    BNE _shl_lp_120
+_shl_dn_121:
     PHA
-    LDA $33
+    LDA $4F
     PHA
     LDA #$03
     STA $0C
     PLA
     LDX $0C
-    BEQ _shl_dn_66
-_shl_lp_65:
+    BEQ _shl_dn_123
+_shl_lp_122:
     ASL A
     DEX
-    BNE _shl_lp_65
-_shl_dn_66:
+    BNE _shl_lp_122
+_shl_dn_123:
     STA $0C
     PLA
     CLC
     ADC $0C
     PHA
-    LDA $36
+    LDA $52
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $33
-    LDA $34
+    STA $4F
+    LDA $50
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $34
-    JMP _while_start_49
-_while_end_50:
+    STA $50
+    JMP _while_start_106
+_while_end_107:
     RTS
 
 ; === Function: send_arg_to_disk ===
@@ -1227,41 +1882,41 @@ fn_send_arg_to_disk:
     PLA
     STA $0F
     JSR rt_poke
-    LDA $26
-    STA $37
-_while_start_67:
+    LDA $3A
+    STA $53
+_while_start_124:
     LDA #$01
     CMP #$00
-    BNE _while_body_69
-    JMP _while_end_68
-_while_body_69:
-    LDA $37
+    BNE _while_body_126
+    JMP _while_end_125
+_while_body_126:
+    LDA $53
     TAX
-    LDA $0340,X
-    STA $38
-    LDA $38
+    LDA $0400,X
+    STA $54
+    LDA $54
     PHA
     LDA #$00
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_72
+    BEQ _cmp_t_129
     LDA #$00
-    JMP _cmp_d_73
-_cmp_t_72:
+    JMP _cmp_d_130
+_cmp_t_129:
     LDA #$01
-_cmp_d_73:
+_cmp_d_130:
     CMP #$00
-    BNE _if_skip_74
-    JMP _endif_71
-_if_skip_74:
+    BNE _if_skip_131
+    JMP _endif_128
+_if_skip_131:
     RTS
-_endif_71:
+_endif_128:
     LDA #$50
     PHA
     LDA #$12
     PHA
-    LDA $38
+    LDA $54
     PHA
     PLA
     STA $11
@@ -1270,21 +1925,21 @@ _endif_71:
     PLA
     STA $0F
     JSR rt_poke
-    LDA $37
+    LDA $53
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $37
-    JMP _while_start_67
-_while_end_68:
+    STA $53
+    JMP _while_start_124
+_while_end_125:
     RTS
 
 ; === Function: print_disk_stream ===
 fn_print_disk_stream:
-_while_start_75:
+_while_start_132:
     LDA #$50
     PHA
     LDA #$14
@@ -1299,16 +1954,16 @@ _while_start_75:
     STA $0C
     PLA
     CMP $0C
-    BNE _cmp_t_80
+    BNE _cmp_t_137
     LDA #$00
-    JMP _cmp_d_81
-_cmp_t_80:
+    JMP _cmp_d_138
+_cmp_t_137:
     LDA #$01
-_cmp_d_81:
+_cmp_d_138:
     CMP #$00
-    BEQ _or_next_82
-    JMP _or_true_78
-_or_next_82:
+    BEQ _or_next_139
+    JMP _or_true_135
+_or_next_139:
     LDA #$50
     PHA
     LDA #$15
@@ -1323,25 +1978,25 @@ _or_next_82:
     STA $0C
     PLA
     CMP $0C
-    BNE _cmp_t_83
+    BNE _cmp_t_140
     LDA #$00
-    JMP _cmp_d_84
-_cmp_t_83:
+    JMP _cmp_d_141
+_cmp_t_140:
     LDA #$01
-_cmp_d_84:
+_cmp_d_141:
     CMP #$00
-    BEQ _or_f_85
-    JMP _or_true_78
-_or_f_85:
+    BEQ _or_f_142
+    JMP _or_true_135
+_or_f_142:
     LDA #$00
-    JMP _or_done_79
-_or_true_78:
+    JMP _or_done_136
+_or_true_135:
     LDA #$01
-_or_done_79:
+_or_done_136:
     CMP #$00
-    BNE _while_body_77
-    JMP _while_end_76
-_while_body_77:
+    BNE _while_body_134
+    JMP _while_end_133
+_while_body_134:
     LDA #$50
     PHA
     LDA #$13
@@ -1351,46 +2006,46 @@ _while_body_77:
     PLA
     STA $0F
     JSR rt_peek
-    STA $39
-    LDA $39
+    STA $55
+    LDA $55
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
-    JMP _while_start_75
-_while_end_76:
+    JMP _while_start_132
+_while_end_133:
     RTS
 
 ; === Function: task_clockd ===
 fn_task_clockd:
     LDA #$FF
-    STA $3A
-_while_start_86:
+    STA $56
+_while_start_143:
     LDA #$01
     CMP #$00
-    BNE _while_body_88
-    JMP _while_end_87
-_while_body_88:
-    LDA $02
-    STA $3B
-    LDA $3B
+    BNE _while_body_145
+    JMP _while_end_144
+_while_body_145:
+    LDA $21
+    STA $57
+    LDA $57
     PHA
-    LDA $3A
+    LDA $56
     STA $0C
     PLA
     CMP $0C
-    BNE _cmp_t_91
+    BNE _cmp_t_148
     LDA #$00
-    JMP _cmp_d_92
-_cmp_t_91:
+    JMP _cmp_d_149
+_cmp_t_148:
     LDA #$01
-_cmp_d_92:
+_cmp_d_149:
     CMP #$00
-    BNE _if_skip_93
-    JMP _endif_90
-_if_skip_93:
-    LDA $3B
-    STA $3A
+    BNE _if_skip_150
+    JMP _endif_147
+_if_skip_150:
+    LDA $57
+    STA $56
     LDA #$00
     PHA
     LDA #$00
@@ -1399,16 +2054,16 @@ _if_skip_93:
     STA $10
     PLA
     STA $0F
-    LDA #<_str_94
+    LDA #<_str_151
     STA $12
-    LDA #>_str_94
+    LDA #>_str_151
     STA $13
     JSR rt_print
     LDA #$11
     PHA
     LDA #$00
     PHA
-    LDA $03
+    LDA $22
     PHA
     PLA
     STA $11
@@ -1421,7 +2076,7 @@ _if_skip_93:
     PHA
     LDA #$00
     PHA
-    LDA $3B
+    LDA $57
     PHA
     PLA
     STA $11
@@ -1431,38 +2086,38 @@ _if_skip_93:
     STA $0F
     JSR rt_print_u8
     LDA #$00
-    STA $3C
+    STA $58
     LDA #$00
-    STA $3D
-_while_start_95:
-    LDA $3D
+    STA $59
+_while_start_152:
+    LDA $59
     PHA
     LDA #$04
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_98
+    BCC _lt_t_155
     LDA #$00
-    JMP _lt_d_99
-_lt_t_98:
+    JMP _lt_d_156
+_lt_t_155:
     LDA #$01
-_lt_d_99:
+_lt_d_156:
     CMP #$00
-    BNE _while_body_97
-    JMP _while_end_96
-_while_body_97:
-    LDA $3D
+    BNE _while_body_154
+    JMP _while_end_153
+_while_body_154:
+    LDA $59
     PHA
     LDA #$04
     STA $0C
     PLA
     LDX $0C
-    BEQ _shl_dn_103
-_shl_lp_102:
+    BEQ _shl_dn_160
+_shl_lp_159:
     ASL A
     DEX
-    BNE _shl_lp_102
-_shl_dn_103:
+    BNE _shl_lp_159
+_shl_dn_160:
     TAX
     LDA $6000,X
     PHA
@@ -1470,42 +2125,42 @@ _shl_dn_103:
     STA $0C
     PLA
     CMP $0C
-    BNE _cmp_t_104
+    BNE _cmp_t_161
     LDA #$00
-    JMP _cmp_d_105
-_cmp_t_104:
+    JMP _cmp_d_162
+_cmp_t_161:
     LDA #$01
-_cmp_d_105:
+_cmp_d_162:
     CMP #$00
-    BNE _if_skip_106
-    JMP _endif_101
-_if_skip_106:
-    LDA $3C
+    BNE _if_skip_163
+    JMP _endif_158
+_if_skip_163:
+    LDA $58
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $3C
-_endif_101:
-    LDA $3D
+    STA $58
+_endif_158:
+    LDA $59
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $3D
-    JMP _while_start_95
-_while_end_96:
+    STA $59
+    JMP _while_start_152
+_while_end_153:
     LDA #$1B
     PHA
     LDA #$00
     PHA
     LDA #$30
     PHA
-    LDA $3C
+    LDA $58
     STA $0C
     PLA
     CLC
@@ -1518,19 +2173,19 @@ _while_end_96:
     PLA
     STA $0F
     JSR rt_set_tile
-_endif_90:
-    JMP _while_start_86
-_while_end_87:
+_endif_147:
+    JMP _while_start_143
+_while_end_144:
     RTS
 
 ; === Function: task_counter ===
 fn_task_counter:
-_while_start_107:
+_while_start_164:
     LDA #$01
     CMP #$00
-    BNE _while_body_109
-    JMP _while_end_108
-_while_body_109:
+    BNE _while_body_166
+    JMP _while_end_165
+_while_body_166:
     LDA #$61
     PHA
     LDA #$00
@@ -1546,12 +2201,12 @@ _while_body_109:
     PLA
     CLC
     ADC $0C
-    STA $3E
+    STA $5A
     LDA #$61
     PHA
     LDA #$00
     PHA
-    LDA $3E
+    LDA $5A
     PHA
     PLA
     STA $11
@@ -1560,22 +2215,22 @@ _while_body_109:
     PLA
     STA $0F
     JSR rt_poke
-    LDA $3E
+    LDA $5A
     PHA
     LDA #$00
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_112
+    BEQ _cmp_t_169
     LDA #$00
-    JMP _cmp_d_113
-_cmp_t_112:
+    JMP _cmp_d_170
+_cmp_t_169:
     LDA #$01
-_cmp_d_113:
+_cmp_d_170:
     CMP #$00
-    BNE _if_skip_114
-    JMP _endif_111
-_if_skip_114:
+    BNE _if_skip_171
+    JMP _endif_168
+_if_skip_171:
     LDA #$61
     PHA
     LDA #$01
@@ -1591,12 +2246,12 @@ _if_skip_114:
     PLA
     CLC
     ADC $0C
-    STA $3F
+    STA $5B
     LDA #$61
     PHA
     LDA #$01
     PHA
-    LDA $3F
+    LDA $5B
     PHA
     PLA
     STA $11
@@ -1605,41 +2260,41 @@ _if_skip_114:
     PLA
     STA $0F
     JSR rt_poke
-_endif_111:
-    JMP _while_start_107
-_while_end_108:
+_endif_168:
+    JMP _while_start_164
+_while_end_165:
     RTS
 
 ; === Function: task_beeper ===
 fn_task_beeper:
     LDA #$FF
-    STA $40
-_while_start_115:
+    STA $5C
+_while_start_172:
     LDA #$01
     CMP #$00
-    BNE _while_body_117
-    JMP _while_end_116
-_while_body_117:
-    LDA $02
-    STA $41
-    LDA $41
+    BNE _while_body_174
+    JMP _while_end_173
+_while_body_174:
+    LDA $21
+    STA $5D
+    LDA $5D
     PHA
-    LDA $40
+    LDA $5C
     STA $0C
     PLA
     CMP $0C
-    BNE _cmp_t_120
+    BNE _cmp_t_177
     LDA #$00
-    JMP _cmp_d_121
-_cmp_t_120:
+    JMP _cmp_d_178
+_cmp_t_177:
     LDA #$01
-_cmp_d_121:
+_cmp_d_178:
     CMP #$00
-    BNE _if_skip_122
-    JMP _endif_119
-_if_skip_122:
-    LDA $41
-    STA $40
+    BNE _if_skip_179
+    JMP _endif_176
+_if_skip_179:
+    LDA $5D
+    STA $5C
     LDA #$40
     PHA
     LDA #$04
@@ -1692,61 +2347,61 @@ _if_skip_122:
     PLA
     STA $0F
     JSR rt_poke
-_endif_119:
-    JMP _while_start_115
-_while_end_116:
+_endif_176:
+    JMP _while_start_172
+_while_end_173:
     RTS
 
 ; === Function: do_help ===
 fn_do_help:
-    LDA #<_str_123
+    LDA #<_str_180
     STA $12
-    LDA #>_str_123
+    LDA #>_str_180
     STA $13
     JSR rt_puts
-    LDA #<_str_124
+    LDA #<_str_181
     STA $12
-    LDA #>_str_124
+    LDA #>_str_181
     STA $13
     JSR rt_puts
-    LDA #<_str_125
+    LDA #<_str_182
     STA $12
-    LDA #>_str_125
+    LDA #>_str_182
     STA $13
     JSR rt_puts
-    LDA #<_str_126
+    LDA #<_str_183
     STA $12
-    LDA #>_str_126
+    LDA #>_str_183
     STA $13
     JSR rt_puts
-    LDA #<_str_127
+    LDA #<_str_184
     STA $12
-    LDA #>_str_127
+    LDA #>_str_184
     STA $13
     JSR rt_puts
-    LDA #<_str_128
+    LDA #<_str_185
     STA $12
-    LDA #>_str_128
+    LDA #>_str_185
     STA $13
     JSR rt_puts
-    LDA #<_str_129
+    LDA #<_str_186
     STA $12
-    LDA #>_str_129
+    LDA #>_str_186
     STA $13
     JSR rt_puts
-    LDA #<_str_130
+    LDA #<_str_187
     STA $12
-    LDA #>_str_130
+    LDA #>_str_187
     STA $13
     JSR rt_puts
-    LDA #<_str_131
+    LDA #<_str_188
     STA $12
-    LDA #>_str_131
+    LDA #>_str_188
     STA $13
     JSR rt_puts
-    LDA #<_str_132
+    LDA #<_str_189
     STA $12
-    LDA #>_str_132
+    LDA #>_str_189
     STA $13
     JSR rt_puts
     RTS
@@ -1771,10 +2426,10 @@ fn_do_ls:
 
 ; === Function: do_cat ===
 fn_do_cat:
-    LDA $27
+    LDA $3B
     PHA
     PLA
-    STA $26
+    STA $3A
     JSR fn_send_arg_to_disk
     LDA #$50
     PHA
@@ -1803,23 +2458,23 @@ fn_do_cat:
     STA $0C
     PLA
     CMP $0C
-    BNE _cmp_t_135
+    BNE _cmp_t_192
     LDA #$00
-    JMP _cmp_d_136
-_cmp_t_135:
+    JMP _cmp_d_193
+_cmp_t_192:
     LDA #$01
-_cmp_d_136:
+_cmp_d_193:
     CMP #$00
-    BNE _if_skip_137
-    JMP _endif_134
-_if_skip_137:
-    LDA #<_str_138
+    BNE _if_skip_194
+    JMP _endif_191
+_if_skip_194:
+    LDA #<_str_195
     STA $12
-    LDA #>_str_138
+    LDA #>_str_195
     STA $13
     JSR rt_puts
     RTS
-_endif_134:
+_endif_191:
     JSR fn_print_disk_stream
     JSR fn_newline
     RTS
@@ -1839,64 +2494,64 @@ fn_do_write:
     PLA
     STA $0F
     JSR rt_poke
-    LDA $28
-    STA $42
-_while_start_139:
+    LDA $3C
+    STA $5E
+_while_start_196:
     LDA #$01
     CMP #$00
-    BNE _while_body_141
-    JMP _while_end_140
-_while_body_141:
-    LDA $42
+    BNE _while_body_198
+    JMP _while_end_197
+_while_body_198:
+    LDA $5E
     TAX
-    LDA $0340,X
-    STA $43
-    LDA $43
+    LDA $0400,X
+    STA $5F
+    LDA $5F
     PHA
     LDA #$00
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_144
+    BEQ _cmp_t_201
     LDA #$00
-    JMP _cmp_d_145
-_cmp_t_144:
+    JMP _cmp_d_202
+_cmp_t_201:
     LDA #$01
-_cmp_d_145:
+_cmp_d_202:
     CMP #$00
-    BNE _if_skip_146
-    JMP _endif_143
-_if_skip_146:
-    LDA #<_str_147
+    BNE _if_skip_203
+    JMP _endif_200
+_if_skip_203:
+    LDA #<_str_204
     STA $12
-    LDA #>_str_147
+    LDA #>_str_204
     STA $13
     JSR rt_puts
     RTS
-_endif_143:
-    LDA $43
+_endif_200:
+    LDA $5F
     PHA
     LDA #$20
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_150
+    BEQ _cmp_t_207
     LDA #$00
-    JMP _cmp_d_151
-_cmp_t_150:
+    JMP _cmp_d_208
+_cmp_t_207:
     LDA #$01
-_cmp_d_151:
+_cmp_d_208:
     CMP #$00
-    BNE _if_skip_152
-    JMP _endif_149
-_if_skip_152:
-    JMP _while_end_140
-_endif_149:
+    BNE _if_skip_209
+    JMP _endif_206
+_if_skip_209:
+    JMP _while_end_197
+_endif_206:
     LDA #$50
     PHA
     LDA #$12
     PHA
-    LDA $43
+    LDA $5F
     PHA
     PLA
     STA $11
@@ -1905,57 +2560,57 @@ _endif_149:
     PLA
     STA $0F
     JSR rt_poke
-    LDA $42
+    LDA $5E
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $42
-    JMP _while_start_139
-_while_end_140:
-    LDA $42
+    STA $5E
+    JMP _while_start_196
+_while_end_197:
+    LDA $5E
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $42
-_while_start_153:
+    STA $5E
+_while_start_210:
     LDA #$01
     CMP #$00
-    BNE _while_body_155
-    JMP _while_end_154
-_while_body_155:
-    LDA $42
+    BNE _while_body_212
+    JMP _while_end_211
+_while_body_212:
+    LDA $5E
     TAX
-    LDA $0340,X
-    STA $44
-    LDA $44
+    LDA $0400,X
+    STA $60
+    LDA $60
     PHA
     LDA #$00
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_158
+    BEQ _cmp_t_215
     LDA #$00
-    JMP _cmp_d_159
-_cmp_t_158:
+    JMP _cmp_d_216
+_cmp_t_215:
     LDA #$01
-_cmp_d_159:
+_cmp_d_216:
     CMP #$00
-    BNE _if_skip_160
-    JMP _endif_157
-_if_skip_160:
-    JMP _while_end_154
-_endif_157:
+    BNE _if_skip_217
+    JMP _endif_214
+_if_skip_217:
+    JMP _while_end_211
+_endif_214:
     LDA #$50
     PHA
     LDA #$13
     PHA
-    LDA $44
+    LDA $60
     PHA
     PLA
     STA $11
@@ -1964,16 +2619,16 @@ _endif_157:
     PLA
     STA $0F
     JSR rt_poke
-    LDA $42
+    LDA $5E
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $42
-    JMP _while_start_153
-_while_end_154:
+    STA $5E
+    JMP _while_start_210
+_while_end_211:
     LDA #$50
     PHA
     LDA #$13
@@ -2014,37 +2669,37 @@ _while_end_154:
     STA $0C
     PLA
     CMP $0C
-    BNE _cmp_t_163
+    BNE _cmp_t_220
     LDA #$00
-    JMP _cmp_d_164
-_cmp_t_163:
+    JMP _cmp_d_221
+_cmp_t_220:
     LDA #$01
-_cmp_d_164:
+_cmp_d_221:
     CMP #$00
-    BNE _if_skip_165
-    JMP _else_161
-_if_skip_165:
-    LDA #<_str_166
+    BNE _if_skip_222
+    JMP _else_218
+_if_skip_222:
+    LDA #<_str_223
     STA $12
-    LDA #>_str_166
+    LDA #>_str_223
     STA $13
     JSR rt_puts
-    JMP _endif_162
-_else_161:
-    LDA #<_str_167
+    JMP _endif_219
+_else_218:
+    LDA #<_str_224
     STA $12
-    LDA #>_str_167
+    LDA #>_str_224
     STA $13
     JSR rt_puts
-_endif_162:
+_endif_219:
     RTS
 
 ; === Function: do_run ===
 fn_do_run:
-    LDA $29
+    LDA $3D
     PHA
     PLA
-    STA $26
+    STA $3A
     JSR fn_send_arg_to_disk
     LDA #$50
     PHA
@@ -2073,44 +2728,44 @@ fn_do_run:
     STA $0C
     PLA
     CMP $0C
-    BNE _cmp_t_170
+    BNE _cmp_t_227
     LDA #$00
-    JMP _cmp_d_171
-_cmp_t_170:
+    JMP _cmp_d_228
+_cmp_t_227:
     LDA #$01
-_cmp_d_171:
+_cmp_d_228:
     CMP #$00
-    BNE _if_skip_172
-    JMP _else_168
-_if_skip_172:
-    LDA #<_str_173
+    BNE _if_skip_229
+    JMP _else_225
+_if_skip_229:
+    LDA #<_str_230
     STA $12
-    LDA #>_str_173
+    LDA #>_str_230
     STA $13
     JSR rt_puts
-    JMP _endif_169
-_else_168:
-    LDA #<_str_174
+    JMP _endif_226
+_else_225:
+    LDA #<_str_231
     STA $12
-    LDA #>_str_174
+    LDA #>_str_231
     STA $13
     JSR rt_puts
-_endif_169:
+_endif_226:
     RTS
 
 ; === Function: do_fg ===
 fn_do_fg:
-    LDA $2A
+    LDA $3E
     PHA
     PLA
-    STA $25
+    STA $39
     JSR fn_parse_dec
-    STA $45
+    STA $61
     LDA #$50
     PHA
     LDA #$21
     PHA
-    LDA $45
+    LDA $61
     PHA
     PLA
     STA $11
@@ -2146,71 +2801,71 @@ fn_do_fg:
     STA $0C
     PLA
     CMP $0C
-    BNE _cmp_t_177
+    BNE _cmp_t_234
     LDA #$00
-    JMP _cmp_d_178
-_cmp_t_177:
+    JMP _cmp_d_235
+_cmp_t_234:
     LDA #$01
-_cmp_d_178:
+_cmp_d_235:
     CMP #$00
-    BNE _if_skip_179
-    JMP _else_175
-_if_skip_179:
-    LDA #<_str_180
+    BNE _if_skip_236
+    JMP _else_232
+_if_skip_236:
+    LDA #<_str_237
     STA $12
-    LDA #>_str_180
+    LDA #>_str_237
     STA $13
     JSR rt_puts
-    JMP _endif_176
-_else_175:
-    LDA #<_str_181
+    JMP _endif_233
+_else_232:
+    LDA #<_str_238
     STA $12
-    LDA #>_str_181
+    LDA #>_str_238
     STA $13
     JSR rt_puts
-_endif_176:
+_endif_233:
     RTS
 
 ; === Function: do_ps ===
 fn_do_ps:
-    LDA #<_str_182
+    LDA #<_str_239
     STA $12
-    LDA #>_str_182
+    LDA #>_str_239
     STA $13
     JSR rt_puts
     LDA #$00
-    STA $46
-_while_start_183:
-    LDA $46
+    STA $62
+_while_start_240:
+    LDA $62
     PHA
     LDA #$04
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_186
+    BCC _lt_t_243
     LDA #$00
-    JMP _lt_d_187
-_lt_t_186:
+    JMP _lt_d_244
+_lt_t_243:
     LDA #$01
-_lt_d_187:
+_lt_d_244:
     CMP #$00
-    BNE _while_body_185
-    JMP _while_end_184
-_while_body_185:
-    LDA $46
+    BNE _while_body_242
+    JMP _while_end_241
+_while_body_242:
+    LDA $62
     PHA
     LDA #$04
     STA $0C
     PLA
     LDX $0C
-    BEQ _shl_dn_189
-_shl_lp_188:
+    BEQ _shl_dn_246
+_shl_lp_245:
     ASL A
     DEX
-    BNE _shl_lp_188
-_shl_dn_189:
-    STA $47
-    LDA $47
+    BNE _shl_lp_245
+_shl_dn_246:
+    STA $63
+    LDA $63
     TAX
     LDA $6000,X
     PHA
@@ -2218,57 +2873,57 @@ _shl_dn_189:
     STA $0C
     PLA
     CMP $0C
-    BNE _cmp_t_192
+    BNE _cmp_t_249
     LDA #$00
-    JMP _cmp_d_193
-_cmp_t_192:
+    JMP _cmp_d_250
+_cmp_t_249:
     LDA #$01
-_cmp_d_193:
+_cmp_d_250:
     CMP #$00
-    BNE _if_skip_194
-    JMP _endif_191
-_if_skip_194:
+    BNE _if_skip_251
+    JMP _endif_248
+_if_skip_251:
     LDA #$30
     PHA
-    LDA $46
+    LDA $62
     STA $0C
     PLA
     CLC
     ADC $0C
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
     LDA #$20
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
     LDA #$20
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
     LDA #$00
-    STA $48
-_while_start_195:
-    LDA $48
+    STA $64
+_while_start_252:
+    LDA $64
     PHA
     LDA #$08
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_198
+    BCC _lt_t_255
     LDA #$00
-    JMP _lt_d_199
-_lt_t_198:
+    JMP _lt_d_256
+_lt_t_255:
     LDA #$01
-_lt_d_199:
+_lt_d_256:
     CMP #$00
-    BNE _while_body_197
-    JMP _while_end_196
-_while_body_197:
-    LDA $47
+    BNE _while_body_254
+    JMP _while_end_253
+_while_body_254:
+    LDA $63
     PHA
     LDA #$04
     STA $0C
@@ -2276,7 +2931,7 @@ _while_body_197:
     CLC
     ADC $0C
     PHA
-    LDA $48
+    LDA $64
     STA $0C
     PLA
     CLC
@@ -2285,24 +2940,24 @@ _while_body_197:
     LDA $6000,X
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
-    LDA $48
+    LDA $64
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $48
-    JMP _while_start_195
-_while_end_196:
+    STA $64
+    JMP _while_start_252
+_while_end_253:
     LDA #$20
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
-    LDA $47
+    LDA $63
     PHA
     LDA #$03
     STA $0C
@@ -2313,9 +2968,9 @@ _while_end_196:
     LDA $6000,X
     PHA
     PLA
-    STA $22
+    STA $36
     JSR fn_print_hex
-    LDA $47
+    LDA $63
     PHA
     LDA #$02
     STA $0C
@@ -2326,23 +2981,23 @@ _while_end_196:
     LDA $6000,X
     PHA
     PLA
-    STA $22
+    STA $36
     JSR fn_print_hex
     JSR fn_newline
-_endif_191:
-    LDA $46
+_endif_248:
+    LDA $62
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $46
-    JMP _while_start_183
-_while_end_184:
-    LDA #<_str_200
+    STA $62
+    JMP _while_start_240
+_while_end_241:
+    LDA #<_str_257
     STA $12
-    LDA #>_str_200
+    LDA #>_str_257
     STA $13
     JSR rt_puts
     LDA #$50
@@ -2358,12 +3013,12 @@ _while_end_184:
     PLA
     STA $0F
     JSR rt_poke
-_while_start_201:
+_while_start_258:
     LDA #$01
     CMP #$00
-    BNE _while_body_203
-    JMP _while_end_202
-_while_body_203:
+    BNE _while_body_260
+    JMP _while_end_259
+_while_body_260:
     LDA #$50
     PHA
     LDA #$23
@@ -2373,38 +3028,40 @@ _while_body_203:
     PLA
     STA $0F
     JSR rt_peek
-    STA $49
-    LDA $49
+    STA $65
+    LDA $65
     PHA
     LDA #$00
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_206
+    BEQ _cmp_t_263
     LDA #$00
-    JMP _cmp_d_207
-_cmp_t_206:
+    JMP _cmp_d_264
+_cmp_t_263:
     LDA #$01
-_cmp_d_207:
+_cmp_d_264:
     CMP #$00
-    BNE _if_skip_208
-    JMP _endif_205
-_if_skip_208:
+    BNE _if_skip_265
+    JMP _endif_262
+_if_skip_265:
     RTS
-_endif_205:
-    LDA $49
+_endif_262:
+    LDA $65
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
-    JMP _while_start_201
-_while_end_202:
+    JMP _while_start_258
+_while_end_259:
     RTS
 
 ; === Function: do_spawn ===
 fn_do_spawn:
     LDA #$00
-    STA $4A
+    STA $66
+    LDA #$00
+    STA $67
     LDA #$20
     TAX
     LDA $6000,X
@@ -2413,20 +3070,22 @@ fn_do_spawn:
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_211
+    BEQ _cmp_t_268
     LDA #$00
-    JMP _cmp_d_212
-_cmp_t_211:
+    JMP _cmp_d_269
+_cmp_t_268:
     LDA #$01
-_cmp_d_212:
+_cmp_d_269:
     CMP #$00
-    BNE _if_skip_213
-    JMP _else_209
-_if_skip_213:
+    BNE _if_skip_270
+    JMP _else_266
+_if_skip_270:
     LDA #$02
-    STA $4A
-    JMP _endif_210
-_else_209:
+    STA $66
+    LDA #$7F
+    STA $67
+    JMP _endif_267
+_else_266:
     LDA #$30
     TAX
     LDA $6000,X
@@ -2435,177 +3094,277 @@ _else_209:
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_216
+    BEQ _cmp_t_273
     LDA #$00
-    JMP _cmp_d_217
-_cmp_t_216:
+    JMP _cmp_d_274
+_cmp_t_273:
     LDA #$01
-_cmp_d_217:
+_cmp_d_274:
     CMP #$00
-    BNE _if_skip_218
-    JMP _else_214
-_if_skip_218:
+    BNE _if_skip_275
+    JMP _else_271
+_if_skip_275:
     LDA #$03
-    STA $4A
-    JMP _endif_215
-_else_214:
-    LDA #<_str_219
+    STA $66
+    LDA #$3F
+    STA $67
+    JMP _endif_272
+_else_271:
+    LDA #<_str_276
     STA $12
-    LDA #>_str_219
+    LDA #>_str_276
     STA $13
     JSR rt_puts
     RTS
-_endif_215:
-_endif_210:
-    LDA $2B
+_endif_272:
+_endif_267:
+    LDA $3F
     TAX
-    LDA $0340,X
-    STA $4B
-    LDA $4B
+    LDA $0400,X
+    STA $68
+    LDA $68
     PHA
     LDA #$63
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_222
+    BEQ _cmp_t_279
     LDA #$00
-    JMP _cmp_d_223
-_cmp_t_222:
+    JMP _cmp_d_280
+_cmp_t_279:
     LDA #$01
-_cmp_d_223:
+_cmp_d_280:
     CMP #$00
-    BNE _if_skip_224
-    JMP _else_220
-_if_skip_224:
-    LDA $4A
+    BNE _if_skip_281
+    JMP _else_277
+_if_skip_281:
+    LDA #$01
+    STA $0B
+    LDA $66
     PHA
+    LDA #$63
+    PHA
+    LDA #$6F
+    PHA
+    LDA #$75
+    PHA
+    LDA #$6E
+    PHA
+    LDA #$74
+    PHA
+    LDA #$65
+    PHA
+    LDA #$72
+    PHA
+    LDA #$20
+    PHA
+    PLA
+    STA $2E
+    PLA
+    STA $2D
+    PLA
+    STA $2C
+    PLA
+    STA $2B
+    PLA
+    STA $2A
+    PLA
+    STA $29
+    PLA
+    STA $28
+    PLA
+    STA $27
+    PLA
+    STA $26
+    JSR fn_set_pcb_name
+    LDA $66
+    PHA
+    LDA $67
+    PHA
+    LDA #>fn_task_counter
+    PHA
+    LDA #<fn_task_counter
+    PHA
+    PLA
+    STA $32
+    PLA
+    STA $31
+    PLA
+    STA $30
+    PLA
+    STA $2F
+    JSR fn_init_task
     LDA #$00
-    PHA
-    PLA
-    STA $10
-    PLA
-    STA $0F
-    JSR rt_spawn_task
-    LDA #<_str_225
+    STA $0B
+    LDA #<_str_282
     STA $12
-    LDA #>_str_225
+    LDA #>_str_282
     STA $13
     JSR rt_puts
     LDA #$30
     PHA
-    LDA $4A
+    LDA $66
     STA $0C
     PLA
     CLC
     ADC $0C
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
     JSR fn_newline
-    JMP _endif_221
-_else_220:
-    LDA $4B
+    JMP _endif_278
+_else_277:
+    LDA $68
     PHA
     LDA #$62
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_228
+    BEQ _cmp_t_285
     LDA #$00
-    JMP _cmp_d_229
-_cmp_t_228:
+    JMP _cmp_d_286
+_cmp_t_285:
     LDA #$01
-_cmp_d_229:
+_cmp_d_286:
     CMP #$00
-    BNE _if_skip_230
-    JMP _else_226
-_if_skip_230:
-    LDA $4A
-    PHA
+    BNE _if_skip_287
+    JMP _else_283
+_if_skip_287:
     LDA #$01
+    STA $0B
+    LDA $66
+    PHA
+    LDA #$62
+    PHA
+    LDA #$65
+    PHA
+    LDA #$65
+    PHA
+    LDA #$70
+    PHA
+    LDA #$65
+    PHA
+    LDA #$72
+    PHA
+    LDA #$20
+    PHA
+    LDA #$20
     PHA
     PLA
-    STA $10
+    STA $2E
     PLA
-    STA $0F
-    JSR rt_spawn_task
-    LDA #<_str_231
+    STA $2D
+    PLA
+    STA $2C
+    PLA
+    STA $2B
+    PLA
+    STA $2A
+    PLA
+    STA $29
+    PLA
+    STA $28
+    PLA
+    STA $27
+    PLA
+    STA $26
+    JSR fn_set_pcb_name
+    LDA $66
+    PHA
+    LDA $67
+    PHA
+    LDA #>fn_task_beeper
+    PHA
+    LDA #<fn_task_beeper
+    PHA
+    PLA
+    STA $32
+    PLA
+    STA $31
+    PLA
+    STA $30
+    PLA
+    STA $2F
+    JSR fn_init_task
+    LDA #$00
+    STA $0B
+    LDA #<_str_288
     STA $12
-    LDA #>_str_231
+    LDA #>_str_288
     STA $13
     JSR rt_puts
     LDA #$30
     PHA
-    LDA $4A
+    LDA $66
     STA $0C
     PLA
     CLC
     ADC $0C
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
     JSR fn_newline
-    JMP _endif_227
-_else_226:
-    LDA #<_str_232
+    JMP _endif_284
+_else_283:
+    LDA #<_str_289
     STA $12
-    LDA #>_str_232
+    LDA #>_str_289
     STA $13
     JSR rt_puts
-_endif_227:
-_endif_221:
+_endif_284:
+_endif_278:
     RTS
 
 ; === Function: do_kill ===
 fn_do_kill:
-    LDA $2C
+    LDA $40
     TAX
-    LDA $0340,X
-    STA $4C
-    LDA $4C
+    LDA $0400,X
+    STA $69
+    LDA $69
     PHA
     LDA #$73
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_237
+    BEQ _cmp_t_294
     LDA #$00
-    JMP _cmp_d_238
-_cmp_t_237:
+    JMP _cmp_d_295
+_cmp_t_294:
     LDA #$01
-_cmp_d_238:
+_cmp_d_295:
     CMP #$00
-    BEQ _or_next_239
-    JMP _or_true_235
-_or_next_239:
-    LDA $4C
+    BEQ _or_next_296
+    JMP _or_true_292
+_or_next_296:
+    LDA $69
     PHA
     LDA #$53
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_240
+    BEQ _cmp_t_297
     LDA #$00
-    JMP _cmp_d_241
-_cmp_t_240:
+    JMP _cmp_d_298
+_cmp_t_297:
     LDA #$01
-_cmp_d_241:
+_cmp_d_298:
     CMP #$00
-    BEQ _or_f_242
-    JMP _or_true_235
-_or_f_242:
+    BEQ _or_f_299
+    JMP _or_true_292
+_or_f_299:
     LDA #$00
-    JMP _or_done_236
-_or_true_235:
+    JMP _or_done_293
+_or_true_292:
     LDA #$01
-_or_done_236:
+_or_done_293:
     CMP #$00
-    BNE _if_skip_243
-    JMP _endif_234
-_if_skip_243:
-    LDA $2C
+    BNE _if_skip_300
+    JMP _endif_291
+_if_skip_300:
+    LDA $40
     PHA
     LDA #$01
     STA $0C
@@ -2614,14 +3373,14 @@ _if_skip_243:
     ADC $0C
     PHA
     PLA
-    STA $25
+    STA $39
     JSR fn_parse_dec
-    STA $4D
+    STA $6A
     LDA #$50
     PHA
     LDA #$21
     PHA
-    LDA $4D
+    LDA $6A
     PHA
     PLA
     STA $11
@@ -2657,92 +3416,92 @@ _if_skip_243:
     STA $0C
     PLA
     CMP $0C
-    BNE _cmp_t_246
+    BNE _cmp_t_303
     LDA #$00
-    JMP _cmp_d_247
-_cmp_t_246:
+    JMP _cmp_d_304
+_cmp_t_303:
     LDA #$01
-_cmp_d_247:
+_cmp_d_304:
     CMP #$00
-    BNE _if_skip_248
-    JMP _else_244
-_if_skip_248:
-    LDA #<_str_249
+    BNE _if_skip_305
+    JMP _else_301
+_if_skip_305:
+    LDA #<_str_306
     STA $12
-    LDA #>_str_249
+    LDA #>_str_306
     STA $13
     JSR rt_puts
-    JMP _endif_245
-_else_244:
-    LDA #<_str_250
+    JMP _endif_302
+_else_301:
+    LDA #<_str_307
     STA $12
-    LDA #>_str_250
+    LDA #>_str_307
     STA $13
     JSR rt_puts
-_endif_245:
+_endif_302:
     RTS
-_endif_234:
-    LDA $4C
+_endif_291:
+    LDA $69
     PHA
     LDA #$30
     STA $0C
     PLA
     SEC
     SBC $0C
-    STA $4E
-    LDA $4E
+    STA $6B
+    LDA $6B
     PHA
     LDA #$02
     STA $0C
     PLA
     CMP $0C
-    BCS _ge_t_255
+    BCS _ge_t_312
     LDA #$00
-    JMP _ge_d_256
-_ge_t_255:
+    JMP _ge_d_313
+_ge_t_312:
     LDA #$01
-_ge_d_256:
+_ge_d_313:
     CMP #$00
-    BNE _and_ok1_257
-    JMP _and_false_253
-_and_ok1_257:
-    LDA $4E
+    BNE _and_ok1_314
+    JMP _and_false_310
+_and_ok1_314:
+    LDA $6B
     PHA
     LDA #$04
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_258
+    BCC _lt_t_315
     LDA #$00
-    JMP _lt_d_259
-_lt_t_258:
+    JMP _lt_d_316
+_lt_t_315:
     LDA #$01
-_lt_d_259:
+_lt_d_316:
     CMP #$00
-    BNE _and_ok2_260
-    JMP _and_false_253
-_and_ok2_260:
+    BNE _and_ok2_317
+    JMP _and_false_310
+_and_ok2_317:
     LDA #$01
-    JMP _and_done_254
-_and_false_253:
+    JMP _and_done_311
+_and_false_310:
     LDA #$00
-_and_done_254:
+_and_done_311:
     CMP #$00
-    BNE _if_skip_261
-    JMP _else_251
-_if_skip_261:
-    LDA $4E
+    BNE _if_skip_318
+    JMP _else_308
+_if_skip_318:
+    LDA $6B
     PHA
     LDA #$04
     STA $0C
     PLA
     LDX $0C
-    BEQ _shl_dn_263
-_shl_lp_262:
+    BEQ _shl_dn_320
+_shl_lp_319:
     ASL A
     DEX
-    BNE _shl_lp_262
-_shl_dn_263:
+    BNE _shl_lp_319
+_shl_dn_320:
     PHA
     LDA #$00
     STA $0D
@@ -2750,30 +3509,30 @@ _shl_dn_263:
     TAX
     LDA $0D
     STA $6000,X
-    LDA #<_str_264
+    LDA #<_str_321
     STA $12
-    LDA #>_str_264
+    LDA #>_str_321
     STA $13
     JSR rt_puts
-    JMP _endif_252
-_else_251:
-    LDA #<_str_265
+    JMP _endif_309
+_else_308:
+    LDA #<_str_322
     STA $12
-    LDA #>_str_265
+    LDA #>_str_322
     STA $13
     JSR rt_puts
-_endif_252:
+_endif_309:
     RTS
 
 ; === Function: do_mem ===
 fn_do_mem:
-    LDA $2D
+    LDA $41
     PHA
     PLA
-    STA $24
+    STA $38
     JSR fn_parse_hex_byte
-    STA $4F
-    LDA $2D
+    STA $6C
+    LDA $41
     PHA
     LDA #$02
     STA $0C
@@ -2782,86 +3541,86 @@ fn_do_mem:
     ADC $0C
     PHA
     PLA
-    STA $24
+    STA $38
     JSR fn_parse_hex_byte
-    STA $50
-    LDA $4F
+    STA $6D
+    LDA $6C
     PHA
     PLA
-    STA $22
+    STA $36
     JSR fn_print_hex
-    LDA $50
+    LDA $6D
     PHA
     PLA
-    STA $22
+    STA $36
     JSR fn_print_hex
     LDA #$3A
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
     LDA #$00
-    STA $51
-_while_start_266:
-    LDA $51
+    STA $6E
+_while_start_323:
+    LDA $6E
     PHA
     LDA #$08
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_269
+    BCC _lt_t_326
     LDA #$00
-    JMP _lt_d_270
-_lt_t_269:
+    JMP _lt_d_327
+_lt_t_326:
     LDA #$01
-_lt_d_270:
+_lt_d_327:
     CMP #$00
-    BNE _while_body_268
-    JMP _while_end_267
-_while_body_268:
+    BNE _while_body_325
+    JMP _while_end_324
+_while_body_325:
     LDA #$20
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
-    LDA $50
+    LDA $6D
     PHA
-    LDA $51
+    LDA $6E
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $52
-    LDA $4F
-    STA $53
-    LDA $52
+    STA $6F
+    LDA $6C
+    STA $70
+    LDA $6F
     PHA
-    LDA $50
+    LDA $6D
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_273
+    BCC _lt_t_330
     LDA #$00
-    JMP _lt_d_274
-_lt_t_273:
+    JMP _lt_d_331
+_lt_t_330:
     LDA #$01
-_lt_d_274:
+_lt_d_331:
     CMP #$00
-    BNE _if_skip_275
-    JMP _endif_272
-_if_skip_275:
-    LDA $53
+    BNE _if_skip_332
+    JMP _endif_329
+_if_skip_332:
+    LDA $70
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $53
-_endif_272:
-    LDA $53
+    STA $70
+_endif_329:
+    LDA $70
     PHA
-    LDA $52
+    LDA $6F
     PHA
     PLA
     STA $10
@@ -2870,48 +3629,49 @@ _endif_272:
     JSR rt_peek
     PHA
     PLA
-    STA $22
+    STA $36
     JSR fn_print_hex
-    LDA $51
+    LDA $6E
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $51
-    JMP _while_start_266
-_while_end_267:
+    STA $6E
+    JMP _while_start_323
+_while_end_324:
     JSR fn_newline
     RTS
 
 ; === Function: main ===
 fn_main:
-    LDA #<_str_276
+    JSR fn_os_init
+    LDA #<_str_333
     STA $12
-    LDA #>_str_276
+    LDA #>_str_333
     STA $13
     JSR rt_puts
-_while_start_277:
+_while_start_334:
     LDA #$01
     CMP #$00
-    BNE _while_body_279
-    JMP _while_end_278
-_while_body_279:
-    LDA #<_str_280
+    BNE _while_body_336
+    JMP _while_end_335
+_while_body_336:
+    LDA #<_str_337
     STA $12
-    LDA #>_str_280
+    LDA #>_str_337
     STA $13
     JSR rt_puts
     LDA #$00
-    STA $54
-_while_start_281:
+    STA $71
+_while_start_338:
     LDA #$01
     CMP #$00
-    BNE _while_body_283
-    JMP _while_end_282
-_while_body_283:
-_while_start_284:
+    BNE _while_body_340
+    JMP _while_end_339
+_while_body_340:
+_while_start_341:
     LDA #$50
     PHA
     LDA #$00
@@ -2931,18 +3691,18 @@ _while_start_284:
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_287
+    BEQ _cmp_t_344
     LDA #$00
-    JMP _cmp_d_288
-_cmp_t_287:
+    JMP _cmp_d_345
+_cmp_t_344:
     LDA #$01
-_cmp_d_288:
+_cmp_d_345:
     CMP #$00
-    BNE _while_body_286
-    JMP _while_end_285
-_while_body_286:
-    JMP _while_start_284
-_while_end_285:
+    BNE _while_body_343
+    JMP _while_end_342
+_while_body_343:
+    JMP _while_start_341
+_while_end_342:
     LDA #$50
     PHA
     LDA #$01
@@ -2952,67 +3712,67 @@ _while_end_285:
     PLA
     STA $0F
     JSR rt_peek
-    STA $55
-    LDA $55
+    STA $72
+    LDA $72
     PHA
     LDA #$0D
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_293
+    BEQ _cmp_t_350
     LDA #$00
-    JMP _cmp_d_294
-_cmp_t_293:
+    JMP _cmp_d_351
+_cmp_t_350:
     LDA #$01
-_cmp_d_294:
+_cmp_d_351:
     CMP #$00
-    BEQ _or_next_295
-    JMP _or_true_291
-_or_next_295:
-    LDA $55
+    BEQ _or_next_352
+    JMP _or_true_348
+_or_next_352:
+    LDA $72
     PHA
     LDA #$0A
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_296
+    BEQ _cmp_t_353
     LDA #$00
-    JMP _cmp_d_297
-_cmp_t_296:
+    JMP _cmp_d_354
+_cmp_t_353:
     LDA #$01
-_cmp_d_297:
+_cmp_d_354:
     CMP #$00
-    BEQ _or_f_298
-    JMP _or_true_291
-_or_f_298:
+    BEQ _or_f_355
+    JMP _or_true_348
+_or_f_355:
     LDA #$00
-    JMP _or_done_292
-_or_true_291:
+    JMP _or_done_349
+_or_true_348:
     LDA #$01
-_or_done_292:
+_or_done_349:
     CMP #$00
-    BNE _if_skip_299
-    JMP _endif_290
-_if_skip_299:
-    JMP _while_end_282
-_endif_290:
-    LDA $55
+    BNE _if_skip_356
+    JMP _endif_347
+_if_skip_356:
+    JMP _while_end_339
+_endif_347:
+    LDA $72
     PHA
     LDA #$08
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_302
+    BEQ _cmp_t_359
     LDA #$00
-    JMP _cmp_d_303
-_cmp_t_302:
+    JMP _cmp_d_360
+_cmp_t_359:
     LDA #$01
-_cmp_d_303:
+_cmp_d_360:
     CMP #$00
-    BNE _if_skip_304
-    JMP _endif_301
-_if_skip_304:
-    LDA $54
+    BNE _if_skip_361
+    JMP _endif_358
+_if_skip_361:
+    LDA $71
     PHA
     LDA #$00
     STA $0C
@@ -3020,17 +3780,17 @@ _if_skip_304:
     STA $0D
     LDA $0C
     CMP $0D
-    BCC _gt_t_309
+    BCC _gt_t_366
     LDA #$00
-    JMP _gt_d_310
-_gt_t_309:
+    JMP _gt_d_367
+_gt_t_366:
     LDA #$01
-_gt_d_310:
+_gt_d_367:
     CMP #$00
-    BNE _and_ok1_311
-    JMP _and_false_307
-_and_ok1_311:
-    LDA $06
+    BNE _and_ok1_368
+    JMP _and_false_364
+_and_ok1_368:
+    LDA $24
     PHA
     LDA #$00
     STA $0C
@@ -3038,44 +3798,44 @@ _and_ok1_311:
     STA $0D
     LDA $0C
     CMP $0D
-    BCC _gt_t_312
+    BCC _gt_t_369
     LDA #$00
-    JMP _gt_d_313
-_gt_t_312:
+    JMP _gt_d_370
+_gt_t_369:
     LDA #$01
-_gt_d_313:
+_gt_d_370:
     CMP #$00
-    BNE _and_ok2_314
-    JMP _and_false_307
-_and_ok2_314:
+    BNE _and_ok2_371
+    JMP _and_false_364
+_and_ok2_371:
     LDA #$01
-    JMP _and_done_308
-_and_false_307:
+    JMP _and_done_365
+_and_false_364:
     LDA #$00
-_and_done_308:
+_and_done_365:
     CMP #$00
-    BNE _if_skip_315
-    JMP _endif_306
-_if_skip_315:
-    LDA $54
+    BNE _if_skip_372
+    JMP _endif_363
+_if_skip_372:
+    LDA $71
     PHA
     LDA #$01
     STA $0C
     PLA
     SEC
     SBC $0C
-    STA $54
-    LDA $06
+    STA $71
+    LDA $24
     PHA
     LDA #$01
     STA $0C
     PLA
     SEC
     SBC $0C
-    STA $06
-    LDA $06
+    STA $24
+    LDA $24
     PHA
-    LDA $07
+    LDA $25
     PHA
     LDA #$20
     PHA
@@ -3086,183 +3846,203 @@ _if_skip_315:
     PLA
     STA $0F
     JSR rt_set_tile
-_endif_306:
-    JMP _while_start_281
-_endif_301:
-    LDA $55
+_endif_363:
+    JMP _while_start_338
+_endif_358:
+    LDA $72
     PHA
     LDA #$20
     STA $0C
     PLA
     CMP $0C
-    BCS _ge_t_322
+    BCS _ge_t_379
     LDA #$00
-    JMP _ge_d_323
-_ge_t_322:
+    JMP _ge_d_380
+_ge_t_379:
     LDA #$01
-_ge_d_323:
+_ge_d_380:
     CMP #$00
-    BNE _and_ok1_324
-    JMP _and_false_320
-_and_ok1_324:
-    LDA $55
+    BNE _and_ok1_381
+    JMP _and_false_377
+_and_ok1_381:
+    LDA $72
     PHA
     LDA #$7F
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_325
+    BCC _lt_t_382
     LDA #$00
-    JMP _lt_d_326
-_lt_t_325:
+    JMP _lt_d_383
+_lt_t_382:
     LDA #$01
-_lt_d_326:
+_lt_d_383:
     CMP #$00
-    BNE _and_ok2_327
-    JMP _and_false_320
-_and_ok2_327:
+    BNE _and_ok2_384
+    JMP _and_false_377
+_and_ok2_384:
     LDA #$01
-    JMP _and_done_321
-_and_false_320:
+    JMP _and_done_378
+_and_false_377:
     LDA #$00
-_and_done_321:
+_and_done_378:
     CMP #$00
-    BNE _and_ok1_328
-    JMP _and_false_318
-_and_ok1_328:
-    LDA $54
+    BNE _and_ok1_385
+    JMP _and_false_375
+_and_ok1_385:
+    LDA $71
     PHA
     LDA #$1C
     STA $0C
     PLA
     CMP $0C
-    BCC _lt_t_329
+    BCC _lt_t_386
     LDA #$00
-    JMP _lt_d_330
-_lt_t_329:
+    JMP _lt_d_387
+_lt_t_386:
     LDA #$01
-_lt_d_330:
+_lt_d_387:
     CMP #$00
-    BNE _and_ok2_331
-    JMP _and_false_318
-_and_ok2_331:
+    BNE _and_ok2_388
+    JMP _and_false_375
+_and_ok2_388:
     LDA #$01
-    JMP _and_done_319
-_and_false_318:
+    JMP _and_done_376
+_and_false_375:
     LDA #$00
-_and_done_319:
+_and_done_376:
     CMP #$00
-    BNE _if_skip_332
-    JMP _endif_317
-_if_skip_332:
-    LDA $54
+    BNE _if_skip_389
+    JMP _endif_374
+_if_skip_389:
+    LDA $71
     PHA
-    LDA $55
+    LDA $72
     STA $0D
     PLA
     TAX
     LDA $0D
-    STA $0340,X
-    LDA $54
+    STA $0400,X
+    LDA $71
     PHA
     LDA #$01
     STA $0C
     PLA
     CLC
     ADC $0C
-    STA $54
-    LDA $55
+    STA $71
+    LDA $72
     PHA
     PLA
-    STA $20
+    STA $34
     JSR fn_putc
-_endif_317:
-    JMP _while_start_281
-_while_end_282:
-    LDA $54
+_endif_374:
+    JMP _while_start_338
+_while_end_339:
+    LDA $71
     PHA
     LDA #$00
     STA $0D
     PLA
     TAX
     LDA $0D
-    STA $0340,X
+    STA $0400,X
     JSR fn_newline
-    LDA $54
+    LDA $71
     PHA
     LDA #$00
     STA $0C
     PLA
     CMP $0C
-    BEQ _cmp_t_335
+    BEQ _cmp_t_392
     LDA #$00
-    JMP _cmp_d_336
-_cmp_t_335:
+    JMP _cmp_d_393
+_cmp_t_392:
     LDA #$01
-_cmp_d_336:
+_cmp_d_393:
     CMP #$00
-    BNE _if_skip_337
-    JMP _endif_334
-_if_skip_337:
-    JMP _while_start_277
-_endif_334:
-    LDA #<_str_340
+    BNE _if_skip_394
+    JMP _endif_391
+_if_skip_394:
+    JMP _while_start_334
+_endif_391:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_397
     STA $12
-    LDA #>_str_340
+    LDA #>_str_397
     STA $13
-    JSR rt_cmd_eq
+    JSR rt_str_eq
     CMP #$00
-    BNE _if_skip_341
-    JMP _else_338
-_if_skip_341:
+    BNE _if_skip_398
+    JMP _else_395
+_if_skip_398:
     JSR fn_do_help
-    JMP _endif_339
-_else_338:
-    LDA #<_str_344
+    JMP _endif_396
+_else_395:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_401
     STA $12
-    LDA #>_str_344
+    LDA #>_str_401
     STA $13
-    JSR rt_cmd_eq
+    JSR rt_str_eq
     CMP #$00
-    BNE _if_skip_345
-    JMP _else_342
-_if_skip_345:
+    BNE _if_skip_402
+    JMP _else_399
+_if_skip_402:
     JSR fn_clear_console
-    JMP _endif_343
-_else_342:
-    LDA #<_str_348
+    JMP _endif_400
+_else_399:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_405
     STA $12
-    LDA #>_str_348
+    LDA #>_str_405
     STA $13
-    JSR rt_cmd_eq
+    JSR rt_str_eq
     CMP #$00
-    BNE _if_skip_349
-    JMP _else_346
-_if_skip_349:
+    BNE _if_skip_406
+    JMP _else_403
+_if_skip_406:
     JSR fn_do_ls
-    JMP _endif_347
-_else_346:
-    LDA #<_str_352
+    JMP _endif_404
+_else_403:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_409
     STA $12
-    LDA #>_str_352
+    LDA #>_str_409
     STA $13
-    JSR rt_cmd_eq
+    JSR rt_str_eq
     CMP #$00
-    BNE _if_skip_353
-    JMP _else_350
-_if_skip_353:
+    BNE _if_skip_410
+    JMP _else_407
+_if_skip_410:
     JSR fn_do_ps
-    JMP _endif_351
-_else_350:
-    LDA #<_str_356
+    JMP _endif_408
+_else_407:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_413
     STA $12
-    LDA #>_str_356
+    LDA #>_str_413
     STA $13
-    JSR rt_cmd_eq
+    JSR rt_str_eq
     CMP #$00
-    BNE _if_skip_357
-    JMP _else_354
-_if_skip_357:
+    BNE _if_skip_414
+    JMP _else_411
+_if_skip_414:
     LDA #$C0
     PHA
     LDA #$05
@@ -3272,157 +4052,189 @@ _if_skip_357:
     PLA
     STA $0F
     JSR rt_beep
-    LDA #<_str_358
+    LDA #<_str_415
     STA $12
-    LDA #>_str_358
+    LDA #>_str_415
     STA $13
     JSR rt_puts
-    JMP _endif_355
-_else_354:
-    LDA #<_str_361
+    JMP _endif_412
+_else_411:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_418
     STA $12
-    LDA #>_str_361
+    LDA #>_str_418
     STA $13
-    JSR rt_cmd_eq
+    JSR rt_str_eq
     CMP #$00
-    BNE _if_skip_362
-    JMP _else_359
-_if_skip_362:
+    BNE _if_skip_419
+    JMP _else_416
+_if_skip_419:
     JMP rt_reset
-    JMP _endif_360
-_else_359:
-    LDA #<_str_365
+    JMP _endif_417
+_else_416:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_422
     STA $12
-    LDA #>_str_365
+    LDA #>_str_422
     STA $13
-    JSR rt_cmd_prefix
+    JSR rt_str_prefix
     CMP #$00
-    BNE _if_skip_366
-    JMP _else_363
-_if_skip_366:
+    BNE _if_skip_423
+    JMP _else_420
+_if_skip_423:
     LDA #$04
     PHA
     PLA
-    STA $29
+    STA $3D
     JSR fn_do_run
-    JMP _endif_364
-_else_363:
-    LDA #<_str_369
+    JMP _endif_421
+_else_420:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_426
     STA $12
-    LDA #>_str_369
+    LDA #>_str_426
     STA $13
-    JSR rt_cmd_prefix
+    JSR rt_str_prefix
     CMP #$00
-    BNE _if_skip_370
-    JMP _else_367
-_if_skip_370:
+    BNE _if_skip_427
+    JMP _else_424
+_if_skip_427:
     LDA #$04
     PHA
     PLA
-    STA $27
+    STA $3B
     JSR fn_do_cat
-    JMP _endif_368
-_else_367:
-    LDA #<_str_373
+    JMP _endif_425
+_else_424:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_430
     STA $12
-    LDA #>_str_373
+    LDA #>_str_430
     STA $13
-    JSR rt_cmd_prefix
+    JSR rt_str_prefix
     CMP #$00
-    BNE _if_skip_374
-    JMP _else_371
-_if_skip_374:
+    BNE _if_skip_431
+    JMP _else_428
+_if_skip_431:
     LDA #$06
     PHA
     PLA
-    STA $28
+    STA $3C
     JSR fn_do_write
-    JMP _endif_372
-_else_371:
-    LDA #<_str_377
+    JMP _endif_429
+_else_428:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_434
     STA $12
-    LDA #>_str_377
+    LDA #>_str_434
     STA $13
-    JSR rt_cmd_prefix
+    JSR rt_str_prefix
     CMP #$00
-    BNE _if_skip_378
-    JMP _else_375
-_if_skip_378:
+    BNE _if_skip_435
+    JMP _else_432
+_if_skip_435:
     LDA #$06
     PHA
     PLA
-    STA $2B
+    STA $3F
     JSR fn_do_spawn
-    JMP _endif_376
-_else_375:
-    LDA #<_str_381
+    JMP _endif_433
+_else_432:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_438
     STA $12
-    LDA #>_str_381
+    LDA #>_str_438
     STA $13
-    JSR rt_cmd_prefix
+    JSR rt_str_prefix
     CMP #$00
-    BNE _if_skip_382
-    JMP _else_379
-_if_skip_382:
+    BNE _if_skip_439
+    JMP _else_436
+_if_skip_439:
     LDA #$05
     PHA
     PLA
-    STA $2C
+    STA $40
     JSR fn_do_kill
-    JMP _endif_380
-_else_379:
-    LDA #<_str_385
+    JMP _endif_437
+_else_436:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_442
     STA $12
-    LDA #>_str_385
+    LDA #>_str_442
     STA $13
-    JSR rt_cmd_prefix
+    JSR rt_str_prefix
     CMP #$00
-    BNE _if_skip_386
-    JMP _else_383
-_if_skip_386:
+    BNE _if_skip_443
+    JMP _else_440
+_if_skip_443:
     LDA #$03
     PHA
     PLA
-    STA $2A
+    STA $3E
     JSR fn_do_fg
-    JMP _endif_384
-_else_383:
-    LDA #<_str_389
+    JMP _endif_441
+_else_440:
+    LDA #$00
+    STA $14
+    LDA #$04
+    STA $15
+    LDA #<_str_446
     STA $12
-    LDA #>_str_389
+    LDA #>_str_446
     STA $13
-    JSR rt_cmd_prefix
+    JSR rt_str_prefix
     CMP #$00
-    BNE _if_skip_390
-    JMP _else_387
-_if_skip_390:
+    BNE _if_skip_447
+    JMP _else_444
+_if_skip_447:
     LDA #$04
     PHA
     PLA
-    STA $2D
+    STA $41
     JSR fn_do_mem
-    JMP _endif_388
-_else_387:
-    LDA #<_str_391
+    JMP _endif_445
+_else_444:
+    LDA #<_str_448
     STA $12
-    LDA #>_str_391
+    LDA #>_str_448
     STA $13
     JSR rt_puts
-_endif_388:
-_endif_384:
-_endif_380:
-_endif_376:
-_endif_372:
-_endif_368:
-_endif_364:
-_endif_360:
-_endif_355:
-_endif_351:
-_endif_347:
-_endif_343:
-_endif_339:
-    JMP _while_start_277
-_while_end_278:
+_endif_445:
+_endif_441:
+_endif_437:
+_endif_433:
+_endif_429:
+_endif_425:
+_endif_421:
+_endif_417:
+_endif_412:
+_endif_408:
+_endif_404:
+_endif_400:
+_endif_396:
+    JMP _while_start_334
+_while_end_335:
     RTS
 
 ; ==============================================
@@ -3436,99 +4248,99 @@ rt_row_ppu_lo:
     .db $00, $20, $40, $60, $80, $A0, $C0, $E0, $00, $20, $40, $60, $80, $A0, $C0, $E0, $00, $20, $40, $60, $80, $A0, $C0, $E0, $00, $20, $40, $60, $80, $A0
 rt_row_ppu_hi:
     .db $20, $20, $20, $20, $20, $20, $20, $20, $21, $21, $21, $21, $21, $21, $21, $21, $22, $22, $22, $22, $22, $22, $22, $22, $23, $23, $23, $23, $23, $23
-_str_94:
+_str_151:
     .asciiz "NES-OS v0.1 | UP:00:00 | P:0    "
-_str_123:
-    .asciiz "ls          list rom/disk\n"
-_str_124:
-    .asciiz "run <rom>   start .nes (F12=OS)\n"
-_str_125:
-    .asciiz "fg <n>      resume game slot\n"
-_str_126:
-    .asciiz "ps          list procs & games\n"
-_str_127:
-    .asciiz "spawn <c|b> start counter/beep\n"
-_str_128:
-    .asciiz "kill <id>   stop pid or s<n>\n"
-_str_129:
-    .asciiz "cat <f>     read file\n"
-_str_130:
-    .asciiz "write <f t> save to disk/\n"
-_str_131:
-    .asciiz "mem <xxxx>  dump 8 bytes\n"
-_str_132:
-    .asciiz "beep/clear/reboot\n"
-_str_138:
-    .asciiz "Not found.\n"
-_str_147:
-    .asciiz "Error.\n"
-_str_166:
-    .asciiz "Error.\n"
-_str_167:
-    .asciiz "Saved to disk/.\n"
-_str_173:
-    .asciiz "Not found.\n"
-_str_174:
-    .asciiz "Returned to NES-OS.\n"
 _str_180:
-    .asciiz "No such game slot.\n"
+    .asciiz "ls          list rom/disk\n"
 _str_181:
-    .asciiz "Returned to NES-OS.\n"
+    .asciiz "run <rom>   start .nes (F12=OS)\n"
 _str_182:
-    .asciiz "PID NAME     TICKS\n"
-_str_200:
-    .asciiz "-- GAME SLOTS --\n"
-_str_219:
-    .asciiz "Max 4 6502 procs reached.\n"
-_str_225:
-    .asciiz "Spawned PID "
+    .asciiz "fg <n>      resume game slot\n"
+_str_183:
+    .asciiz "ps          list procs & games\n"
+_str_184:
+    .asciiz "spawn <c|b> start counter/beep\n"
+_str_185:
+    .asciiz "kill <id>   stop pid or s<n>\n"
+_str_186:
+    .asciiz "cat <f>     read file\n"
+_str_187:
+    .asciiz "write <f t> save to disk/\n"
+_str_188:
+    .asciiz "mem <xxxx>  dump 8 bytes\n"
+_str_189:
+    .asciiz "beep/clear/reboot\n"
+_str_195:
+    .asciiz "Not found.\n"
+_str_204:
+    .asciiz "Error.\n"
+_str_223:
+    .asciiz "Error.\n"
+_str_224:
+    .asciiz "Saved to disk/.\n"
+_str_230:
+    .asciiz "Not found.\n"
 _str_231:
-    .asciiz "Spawned PID "
-_str_232:
-    .asciiz "Usage: spawn counter|beeper\n"
-_str_249:
-    .asciiz "Error.\n"
-_str_250:
-    .asciiz "Killed.\n"
-_str_264:
-    .asciiz "Killed.\n"
-_str_265:
-    .asciiz "Error.\n"
+    .asciiz "Returned to NES-OS.\n"
+_str_237:
+    .asciiz "No such game slot.\n"
+_str_238:
+    .asciiz "Returned to NES-OS.\n"
+_str_239:
+    .asciiz "PID NAME     TICKS\n"
+_str_257:
+    .asciiz "-- GAME SLOTS --\n"
 _str_276:
+    .asciiz "Max 4 6502 procs reached.\n"
+_str_282:
+    .asciiz "Spawned PID "
+_str_288:
+    .asciiz "Spawned PID "
+_str_289:
+    .asciiz "Usage: spawn counter|beeper\n"
+_str_306:
+    .asciiz "Error.\n"
+_str_307:
+    .asciiz "Killed.\n"
+_str_321:
+    .asciiz "Killed.\n"
+_str_322:
+    .asciiz "Error.\n"
+_str_333:
     .asciiz "NES-OS v0.1 (NesLang Kernel)\nType 'help' for commands.\n"
-_str_280:
+_str_337:
     .asciiz "> "
-_str_340:
+_str_397:
     .asciiz "help"
-_str_344:
+_str_401:
     .asciiz "clear"
-_str_348:
+_str_405:
     .asciiz "ls"
-_str_352:
+_str_409:
     .asciiz "ps"
-_str_356:
+_str_413:
     .asciiz "beep"
-_str_358:
+_str_415:
     .asciiz "OK\n"
-_str_361:
+_str_418:
     .asciiz "reboot"
-_str_365:
+_str_422:
     .asciiz "run "
-_str_369:
+_str_426:
     .asciiz "cat "
-_str_373:
+_str_430:
     .asciiz "write "
-_str_377:
+_str_434:
     .asciiz "spawn "
-_str_381:
+_str_438:
     .asciiz "kill "
-_str_385:
+_str_442:
     .asciiz "fg "
-_str_389:
+_str_446:
     .asciiz "mem "
-_str_391:
+_str_448:
     .asciiz "Unknown cmd. Try 'help'.\n"
 
 ; Interrupt Vectors
 .org $FFFA
-    .dw $C1E6, $C000, $C323 ; NMI, RESET, IRQ
+    .dw $C149, $C000, $C20D ; NMI, RESET, IRQ

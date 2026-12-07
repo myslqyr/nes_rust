@@ -151,10 +151,11 @@ fn add(a: u8, b: u8) {
 | `beep(pitch, len)` | 通过 APU Pulse 1 播放提示音（`pitch` 越小音调越高，`len` 为长度索引） |
 | `rand()` | 返回 8 位伪随机数（Galois LFSR + 帧计数扰动） |
 | `scroll_screen()` | 快速将屏幕第 2~29 行向上滚动 1 行并清空第 29 行 |
-| `peek(hi, lo)` / `poke(hi, lo, val)` | 直接读写任意 16 位地址 `(hi << 8) \| lo`（用于 MMIO 外设与内存监视） |
+| `peek(hi, lo)` / `poke(hi, lo, val)` | 直接读写任意 16 位地址 `(hi << 8) \| lo`（用于 MMIO 外设、硬件栈与内存监视） |
+| `fn_lo(func)` / `fn_hi(func)` | 取任意函数入口地址的低/高 8 位（用于 OS 在纯 `.nl` 中创建新进程栈帧） |
+| `str_eq(buf, "...")` / `str_prefix(buf, "...")` | 通用字符串比较：将任意全局数组 `buf` 与字符串常量做全等或前缀匹配 |
 | `puts("...")` | （OS 模式）逐字节流式调用用户定义的 `fn putc(ch: u8)` 打印字符串 |
-| `cmd_eq("...")` / `cmd_prefix("...")` | （OS 模式）将 `$0340` 处的命令缓冲与字符串常量做全等或前缀匹配 |
-| `spawn_task(pid, kind)` / `sched_lock(v)` / `reboot()` | （OS 模式）动态创建后台 6502 进程、开关调度锁、软件重启 |
+| `sched_lock(v)` / `reboot()` | （OS 模式）开关 NMI 调度锁、软件重启 |
 
 ---
 
